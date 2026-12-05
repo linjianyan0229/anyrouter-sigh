@@ -1,0 +1,11 @@
+[Unit]
+Description=Update AnyRouter Insights container
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/anyrouter
+ExecStart=/usr/bin/bash /opt/anyrouter/scripts/docker-update.sh
+TimeoutStartSec=600

@@ -1,0 +1,11 @@
+[Unit]
+Description=Check AnyRouter Insights image every 15 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+RandomizedDelaySec=60
+Unit=anyrouter-update.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,17 @@
+node_modules
+dist
+.git
+.github
+.env
+.env.*
+!.env.example
+data
+releases
+.release
+.docker-update.lock
+.docker-rollback.*.yml
+extensions
+*.log
+*.enc
+*.tmp
+**/node_modules
