@@ -64,6 +64,23 @@ docker compose up -d
 
 备份需要同时保存 runtime.env、credentials.enc 和外部配置中使用的 APP_SECRET。健康检查地址为 `/api/health`，返回服务状态、版本和提交标识。自动更新会等待正在执行的签到完成或最多 110 秒。
 
+## 服务器域名和 HTTPS
+
+`any.sulmate.cn` 的 Nginx 配置保存在 `deploy/any.sulmate.cn.conf`。服务器项目目录为 `/opt/anyrouter`，Docker 服务只映射到 `127.0.0.1:3000`，Nginx 对外提供 HTTPS，并将 HTTP 自动跳转到 HTTPS。
+
+证书链安装到 `/etc/nginx/ssl/any.sulmate.cn/fullchain.crt`，私钥安装到同目录的 `privkey.key`，私钥权限为 `600`。将域名配置安装到 `/etc/nginx/sites-available/any.sulmate.cn.conf`，并在 `sites-enabled` 中建立同名软链接。修改配置后先运行 `nginx -t`，再运行 `systemctl reload nginx`。
+
+管理密码和加密密钥保存在服务器 `/opt/anyrouter/.env`，账号及签到记录保存在 Docker 命名卷 `anyrouter-insights_anyrouter-data`。迁移已有账号时必须同时迁移原 `APP_SECRET`。本机的 `UPSTREAM_PROXY=http://127.0.0.1:7890` 只适用于本机，不应直接复制到服务器。
+
+日常检查：
+
+```bash
+cd /opt/anyrouter
+docker compose ps
+docker compose logs --tail=50 anyrouter
+curl --fail https://any.sulmate.cn/api/health
+```
+
 ## GitHub 自动构建与版本发布
 
 上传整个项目到 GitHub 后，`.github/workflows/release.yml` 会自动运行。推送到仓库默认分支会执行测试、前端构建、项目打包、双架构镜像构建和 Release 发布。其他分支和 Pull Request 执行测试与前端构建。
@@ -131,6 +148,14 @@ journalctl -u anyrouter-update.service
 保存账号后自动读取数据。默认展示全部账号，清空账号选择也会返回全部账号。余额按各账号站点的比例换算后汇总，读取失败的账号会显示原因，并从本次汇总中排除。账号监控仍显示该账号最近一次成功读取的数据和时间。
 
 点击“刷新全部”或“刷新账号”会通过服务端使用保存的字段请求站点，按需更新验证 Cookie，并重新读取数据。请求记录页面同时重新查询当前范围。旧浏览器同步接口与扩展已移除。验证页结构变化或出现其他验证方式时会显示服务端错误。
+
+## 请求记录与额度消耗统计
+
+请求记录页展示今日、本周、本月和指定日期的消耗，支持按每日、每周、每月切换趋势图，并逐账号列出消耗金额。未选择账号时汇总全部账号，选择账号或点击统计表中的账号后展示该账号的数据。指定日期卡片中的“当天请求”会将请求明细切换到当天。
+
+统计统一使用北京时间，周一为每周开始。各账号先按自己的站点额度比例换算金额，再进行汇总。每日原始额度、请求次数与更新时间加密保存在 data/credentials.enc，重启和容器更新后继续保留。
+
+服务启动时补录当前月份，之后每 5 分钟更新当天、前一天及服务停止期间遗漏的日期。查询历史范围时自动补录所选范围。优先读取 /api/data/self，并与 /api/log/self 的请求总数核对，聚合数据缺失或尚未完整更新时通过完整分页回算。刷新会重新核对所选范围和统计日期并覆盖每日汇总。读取失败时展示已保存数据和对应账号的错误。
 
 ## 定时签到与额度确认
 

@@ -202,15 +202,16 @@
 
       <template v-else-if="activeView === 'requests'">
         <section class="filter-bar">
-          <div class="filter-copy"><h2>用量明细</h2></div>
+          <div class="filter-copy"><h2>额度消耗</h2></div>
           <div class="filters">
             <el-button text @click="loadAllLogs">近 365 天</el-button>
             <el-date-picker v-model="dateRange" type="daterange" value-format="YYYY-MM-DD" range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期" :clearable="false" />
-            <el-button :icon="Search" :loading="loadingLogs" @click="loadLogs(1)">查询</el-button>
+            <el-button :icon="Search" :loading="loadingLogs || loadingUsage || loadingSummary" @click="loadRequests()">查询</el-button>
           </div>
         </section>
+        <RequestUsage :statistics="usageStatistics" :loading="loadingUsage || loadingSummary" :error="usageError" :selected-date="selectedUsageDate" @update:selected-date="changeUsageDate" @view-day="viewUsageDay" @select-account="switchAccount" />
         <el-card class="table-card" shadow="never">
-          <div class="table-topline"><span>{{ logIssues.length ? '已读取账号共' : '共' }} <strong>{{ logTotal.toLocaleString() }}</strong> 条记录</span><el-tag v-if="logs.length" size="small" effect="plain">{{ activeAccountId ? '当前账号' : '全部账号' }} · {{ logs.length }} 条当前页</el-tag></div>
+          <div class="table-topline"><h2>请求明细</h2><span>{{ logIssues.length ? '已读取账号共' : '共' }} <strong>{{ logTotal.toLocaleString() }}</strong> 条记录</span></div>
           <el-table :data="logs" v-loading="loadingLogs" stripe class="logs-table" empty-text="选择时间范围后查询请求记录">
             <el-table-column v-if="!activeAccountId" prop="accountName" label="账号" min-width="130" show-overflow-tooltip />
             <el-table-column prop="createdAt" label="时间" min-width="170"><template #default="scope">{{ formatTime(scope.row.createdAt) }}</template></el-table-column>
@@ -281,7 +282,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref } from 'vue';
 import AccountCheckin from './AccountCheckin.vue';
 import CheckinSettings from './CheckinSettings.vue';
 import zhCn from 'element-plus/es/locale/lang/zh-cn';
@@ -292,6 +293,7 @@ import {
   Plus, Refresh, Search, Setting, SwitchButton, Tickets, User, UserFilled, Wallet, WarningFilled
 } from '@element-plus/icons-vue';
 
+const RequestUsage = defineAsyncComponent(() => import('./RequestUsage.vue'));
 const authenticated = ref(false);
 const loginPassword = ref('');
 const localLoginPassword = ref('');
@@ -307,6 +309,10 @@ const checkinSettingsError = ref('');
 const refreshing = ref(false);
 const loadingSummary = ref(false);
 const loadingLogs = ref(false);
+const loadingUsage = ref(false);
+const usageStatistics = ref(null);
+const usageError = ref('');
+const selectedUsageDate = ref(localDateKey(new Date()));
 const signingAccounts = ref([]);
 let checkinPollTimer;
 const pageError = ref('');
@@ -325,6 +331,7 @@ const dateRange = ref(defaultDateRange());
 const checkinMonth = ref(localDateKey(new Date()).slice(0, 7));
 let summaryRequest = 0;
 let logRequest = 0;
+let usageRequest = 0;
 let settingsRequest = 0;
 
 const currentAccount = computed(() => accounts.value.find(account => account.id === activeAccountId.value) || null);
@@ -346,7 +353,7 @@ const pageTitle = computed(() => ({ overview: '账户总览', accounts: '账号�
 const pageDescription = computed(() => ({
   overview: '掌握账户额度、用量与签到奖励。',
   accounts: '管理账号资料，查看各账号的连接与额度状态。',
-  requests: '按账号和日期查看模型调用与 Token 消耗。',
+  requests: '查看各账号的每日、每周、每月消耗与请求明细。',
   checkins: '安排每日签到，确认奖励与额度变化。'
 })[activeView.value]);
 const currentMonth = computed(() => localDateKey(new Date()).slice(0, 7));
@@ -362,7 +369,7 @@ function emptyDraft() {
     verificationCookies: { acw_sc__v2: '', acw_tc: '', cdn_sec_tc: '' }, clearVerificationCookies: false };
 }
 function localDateKey(date) {
-  return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');
+  return date.toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' });
 }
 function defaultDateRange() {
   const end = new Date();
@@ -370,7 +377,7 @@ function defaultDateRange() {
 }
 function loadAllLogs() {
   dateRange.value = [localDateKey(new Date(Date.now() - 364 * 86400000)), localDateKey(new Date())];
-  void loadLogs(1);
+  void loadRequests();
 }
 async function api(url, options = {}) {
   const response = await fetch(url, {
@@ -405,7 +412,7 @@ async function login() {
     activeAccountId.value = '';
     await loadSettings();
     await loadSummary();
-    if (activeView.value === 'requests') await loadLogs(1);
+    if (activeView.value === 'requests') await loadRequests();
   } catch (error) {
     loginError.value = error.message;
   } finally { loginBusy.value = false; }
@@ -414,6 +421,10 @@ async function logout() {
   await api('/api/logout', { method: 'POST' }).catch(() => {});
   summaryRequest += 1;
   logRequest += 1;
+  usageRequest += 1;
+  usageStatistics.value = null;
+  usageError.value = '';
+  loadingUsage.value = false;
   settingsRequest += 1;
   authenticated.value = false;
   accounts.value = [];
@@ -550,7 +561,7 @@ async function refreshData(accountId = activeAccountId.value, notify = true) {
       await loadSummary();
     }
     if (activeView.value === 'requests') {
-      const logResult = await loadLogs(1);
+      const logResult = await loadRequests(true);
       result.ok = result.ok && logResult.ok;
     }
     if (notify) {
@@ -573,8 +584,8 @@ async function loadLogs(page = 1) {
   pageError.value = '';
   logIssues.value = [];
   try {
-    const from = new Date(dateRange.value[0] + 'T00:00:00').toISOString();
-    const end = Math.min(new Date(dateRange.value[1] + 'T23:59:59.999').getTime(), Date.now());
+    const from = new Date(dateRange.value[0] + 'T00:00:00+08:00').toISOString();
+    const end = Math.min(new Date(dateRange.value[1] + 'T00:00:00+08:00').getTime() + 86400000, Date.now());
     const query = new URLSearchParams({ accountId, from, to: new Date(end).toISOString(), page: String(page), pageSize: String(logPageSize) });
     const result = await api('/api/data/logs?' + query);
     if (requestId !== logRequest || accountId !== activeAccountId.value) return { ok: false };
@@ -593,10 +604,41 @@ async function loadLogs(page = 1) {
     if (requestId === logRequest) loadingLogs.value = false;
   }
 }
+async function loadUsage(force = false) {
+  if (!authenticated.value || !dateRange.value?.[0] || !dateRange.value?.[1]) return { ok: false };
+  const requestId = ++usageRequest;
+  const accountId = activeAccountId.value;
+  loadingUsage.value = true;
+  usageStatistics.value = null;
+  usageError.value = '';
+  try {
+    const query = new URLSearchParams({ accountId, from: dateRange.value[0], to: dateRange.value[1],
+      date: selectedUsageDate.value, refresh: String(force) });
+    const result = await api('/api/data/usage?' + query);
+    if (requestId !== usageRequest || accountId !== activeAccountId.value) return { ok: false };
+    usageStatistics.value = result;
+    return { ok: !result.partial };
+  } catch (error) {
+    if (requestId === usageRequest) usageError.value = error.message;
+    return { ok: false };
+  } finally { if (requestId === usageRequest) loadingUsage.value = false; }
+}
+async function loadRequests(force = false) {
+  const results = await Promise.all([loadLogs(1), loadUsage(force)]);
+  return { ok: results.every(result => result.ok) };
+}
+function changeUsageDate(date) {
+  selectedUsageDate.value = date;
+  void loadUsage();
+}
+function viewUsageDay(date) {
+  dateRange.value = [date, date];
+  void loadRequests();
+}
 function selectView(view) {
   activeView.value = view;
   pageError.value = '';
-  if (view === 'requests') void loadLogs(1);
+  if (view === 'requests') void loadRequests();
   if (view !== 'requests' && !summary.value) void loadSummary();
 }
 async function switchAccount(accountId) {
@@ -604,12 +646,15 @@ async function switchAccount(accountId) {
   summary.value = null;
   summaryRequest += 1;
   logRequest += 1;
+  usageRequest += 1;
+  usageStatistics.value = null;
+  usageError.value = '';
   logs.value = [];
   logTotal.value = 0;
   logIssues.value = [];
   loadingLogs.value = false;
   await loadSummary();
-  if (activeView.value === 'requests') await loadLogs(1);
+  if (activeView.value === 'requests') await loadRequests();
 }
 function activateAccount(accountId) {
   activeView.value = 'overview';

@@ -13,7 +13,8 @@ function normalizeVault(value) {
       personalToken: typeof account.personalToken === 'string' ? account.personalToken : '',
       userId: account.userId == null ? '' : String(account.userId),
       checkinSchedule: normalizeCheckinSchedule(account.checkinSchedule),
-      checkinHistory: Array.isArray(account.checkinHistory) ? account.checkinHistory : []
+      checkinHistory: Array.isArray(account.checkinHistory) ? account.checkinHistory : [],
+      usageHistory: Array.isArray(account.usageHistory) ? account.usageHistory : []
     }));
     const activeAccountId = accounts.some(account => account.id === value.activeAccountId)
       ? value.activeAccountId

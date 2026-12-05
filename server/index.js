@@ -9,6 +9,7 @@ import { createVaultStore, parseCookieHeader } from './store.js';
 import { requestJson, UpstreamError } from './upstream.js';
 import { aggregateSummaries, mergeAccountLogs } from './data.js';
 import { createCheckinService, normalizeCheckinSchedule, validateCheckinSchedule, checkinDisplay, nextCheckinAt } from './checkin.js';
+import { createUsageService, buildUsageStatistics, requiredUsageDates, usageDateStart } from './usage.js';
 
 const serverDirectory = path.dirname(fileURLToPath(import.meta.url));
 const projectDirectory = path.resolve(serverDirectory, '..');
@@ -69,9 +70,16 @@ const checkinService = createCheckinService({
   submit: account => authorizedRequest(account, '/api/user/checkin', account.userId, { method: 'POST', body: {} }),
   saveRecord: persistCheckinRecord
 });
+const usageService = createUsageService({
+  getAccounts: () => vaultState.accounts,
+  getAccount: accountById,
+  readPage: readAccountLogs,
+  readTotals: readAccountUsageTotals,
+  saveHistory: persistUsageHistory
+});
 
-if (!process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD.length < 16) {
-  throw new Error('请在 .env 中设置至少 16 位的 ADMIN_PASSWORD');
+if (!process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD.length < 12) {
+  throw new Error('请在 .env 中设置至少 12 位的 ADMIN_PASSWORD');
 }
 if (!process.env.APP_SECRET || process.env.APP_SECRET.length < 32) {
   throw new Error('请在 .env 中设置至少 32 位的 APP_SECRET');
@@ -186,6 +194,8 @@ async function persistUpdatedAccount(nextAccount, expectedAccount, { preserveCoo
     if (current !== expectedAccount) return false;
     if (nextAccount.origin === current.origin && nextAccount.userId === current.userId) {
       nextAccount.checkinHistory = current.checkinHistory || [];
+      nextAccount.usageHistory = current.usageHistory || [];
+      nextAccount.usageUpdatedAt = current.usageUpdatedAt;
     }
     if (preserveCookies) {
       nextAccount.cookies = current.cookies;
@@ -212,6 +222,24 @@ async function persistCheckinRecord(expectedAccount, record) {
     const history = (current.checkinHistory || []).filter(item => item.date !== record.date);
     current.checkinHistory = [...history, { ...record }].sort((left, right) => right.date.localeCompare(left.date));
     await vaultStore.write(vaultState);
+    return true;
+  });
+  vaultWrites = operation.then(() => undefined, () => undefined);
+  return operation;
+}
+
+async function persistUsageHistory(expectedAccount, days, updatedAt) {
+  const operation = vaultWrites.then(async () => {
+    const account = accountById(expectedAccount.id);
+    if (account !== expectedAccount) return false;
+    const history = new Map((account.usageHistory || []).map(day => [day.date, day]));
+    for (const day of days) history.set(day.date, day);
+    const usageHistory = [...history.values()].sort((left, right) => left.date.localeCompare(right.date));
+    const nextState = { ...vaultState, accounts: vaultState.accounts.map(item =>
+      item === account ? { ...account, usageHistory, usageUpdatedAt: updatedAt } : item) };
+    await vaultStore.write(nextState);
+    account.usageHistory = usageHistory;
+    account.usageUpdatedAt = updatedAt;
     return true;
   });
   vaultWrites = operation.then(() => undefined, () => undefined);
@@ -510,7 +538,11 @@ async function updateAccount(request, response, next) {
       nextAccount.userId = userId;
     }
     if (input.checkinSchedule !== undefined) nextAccount.checkinSchedule = validateCheckinSchedule(input.checkinSchedule);
-    if (originChanged || nextAccount.userId !== existing.userId) nextAccount.checkinHistory = [];
+    if (originChanged || nextAccount.userId !== existing.userId) {
+      nextAccount.checkinHistory = [];
+      nextAccount.usageHistory = [];
+      nextAccount.usageUpdatedAt = null;
+    }
     const credentialsChanged = originChanged || JSON.stringify(nextAccount.cookies) !== JSON.stringify(existing.cookies) ||
       nextAccount.personalToken !== existing.personalToken || nextAccount.userId !== existing.userId;
     if (nextAccount.personalToken && !nextAccount.userId) throw new Error('请填写与个人访问令牌对应的用户 ID');
@@ -612,15 +644,15 @@ async function readAccountSummary(account, month) {
   }
 }
 
-async function readAccountLogs(account, { page, pageSize, from, to }) {
+async function readAccountLogs(account, { page, pageSize, from, to, quotaPerUnit }) {
     const missing = credentialError(account);
     if (missing) throw new UpstreamError(missing, 400, 'CREDENTIALS_REQUIRED');
     const params = new URLSearchParams({
       p: String(page),
       page_size: String(pageSize),
       type: '2',
-      start_timestamp: String(Math.floor(from / 1000)),
-      end_timestamp: String(Math.ceil(to / 1000))
+      start_timestamp: String(Math.ceil(from / 1000)),
+      end_timestamp: String(Math.floor((to - 1) / 1000))
     });
     let result;
     try {
@@ -633,13 +665,16 @@ async function readAccountLogs(account, { page, pageSize, from, to }) {
     if (!Array.isArray(data?.items) || !Number.isFinite(Number(data.total))) {
       throw new UpstreamError('请求记录接口返回的数据结构无法识别', 502, 'UPSTREAM_LOG_SCHEMA');
     }
-    const statusResult = await requestJson({ vault: account, persistVault: persistMutableAccount, route: '/api/status' }).catch(() => null);
-    const scaleValue = Number(statusResult?.data?.quota_per_unit || account.summaryCache?.user?.quotaPerUnit);
+    const statusResult = quotaPerUnit === undefined
+      ? await requestJson({ vault: account, persistVault: persistMutableAccount, route: '/api/status' }).catch(() => null)
+      : null;
+    const scaleValue = Number(quotaPerUnit || statusResult?.data?.quota_per_unit || account.summaryCache?.user?.quotaPerUnit);
     const scale = Number.isFinite(scaleValue) && scaleValue > 0 ? scaleValue : null;
     return {
       accountId: account.id,
       page,
       pageSize,
+      quotaPerUnit: scale,
       total: Number(data.total),
       authSource: account.personalToken ? 'personal' : 'session',
       source: 'upstream',
@@ -650,10 +685,46 @@ async function readAccountLogs(account, { page, pageSize, from, to }) {
         model: String(item.model_name || ''),
         createdAt: Number(item.created_at) > 0 ? new Date(Number(item.created_at) * 1000).toISOString() : null,
         quota: amount(item.quota, scale),
+        rawQuota: Number.isSafeInteger(item.quota) && item.quota >= 0 ? item.quota : null,
         promptTokens: Number.isSafeInteger(item.prompt_tokens) && item.prompt_tokens >= 0 ? item.prompt_tokens : null,
         completionTokens: Number.isSafeInteger(item.completion_tokens) && item.completion_tokens >= 0 ? item.completion_tokens : null
       }))
     };
+}
+
+async function readAccountUsageTotals(account, { from, to }) {
+  const params = new URLSearchParams({
+    start_timestamp: String(Math.ceil(from / 1000)), end_timestamp: String(Math.floor((to - 1) / 1000))
+  });
+  let aggregate;
+  try { aggregate = (await authorizedRequest(account, `/api/data/self?${params}`)).result?.data; }
+  catch (error) {
+    if (error.code === 'CREDENTIALS_CHANGED') throw error;
+    return null;
+  }
+  if (!Array.isArray(aggregate)) return null;
+  const first = await readAccountLogs(account, { page: 1, pageSize: 100, from, to });
+  if (!(first.quotaPerUnit > 0)) return null;
+  const days = new Map();
+  let requests = 0;
+  let rawQuota = 0;
+  for (const row of aggregate) {
+    const timestamp = Number(row.created_at) * 1000;
+    if (!Number.isSafeInteger(row.count) || row.count < 0 || !Number.isSafeInteger(row.quota) || row.quota < 0 ||
+      !Number.isFinite(timestamp) || timestamp < from || timestamp >= to) return null;
+    const date = new Date(timestamp).toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' });
+    if (!days.has(date)) days.set(date, { date, rawQuota: 0, requestCount: 0, promptTokens: null, completionTokens: null });
+    const day = days.get(date);
+    day.rawQuota += row.quota;
+    day.requestCount += row.count;
+    requests += row.count;
+    rawQuota += row.quota;
+    if (!Number.isSafeInteger(rawQuota) || !Number.isSafeInteger(requests)) return null;
+  }
+  // Aggregation may lag the live log. Use it only after matching the request count.
+  if (requests !== first.total) return null;
+  if (first.records.length === first.total && rawQuota !== first.records.reduce((sum, row) => sum + row.rawQuota, 0)) return null;
+  return { quotaPerUnit: first.quotaPerUnit, days: [...days.values()] };
 }
 
 async function readSummarySelection(accountId, month) {
@@ -732,6 +803,28 @@ app.get('/api/data/logs', requireSession, async (request, response, next) => {
   }
 });
 
+app.get('/api/data/usage', requireSession, async (request, response, next) => {
+  try {
+    const accounts = selectedAccounts(request.query.accountId);
+    const now = Date.now();
+    const options = { from: String(request.query.from || ''), to: String(request.query.to || ''),
+      date: String(request.query.date || ''), now };
+    if (usageDateStart(options.to) > now || usageDateStart(options.date) > now) throw new Error('统计日期不能晚于今天');
+    const dates = requiredUsageDates(options);
+    const results = await Promise.allSettled(accounts.map(account =>
+      usageService.ensure(account, dates, { force: request.query.refresh === 'true' })));
+    if (accounts.some(account => accountById(account.id) !== account)) {
+      throw new UpstreamError('账号列表或凭据已更新，请重新读取统计', 409, 'CREDENTIALS_CHANGED');
+    }
+    const issues = results.flatMap((result, index) => result.status === 'rejected' ? [{
+      accountId: accounts[index].id, accountName: accounts[index].name, error: result.reason.message
+    }] : []);
+    const statistics = buildUsageStatistics(accounts, options, issues);
+    statistics.scope = request.query.accountId ? 'account' : 'all';
+    response.json(statistics);
+  } catch (error) { next(error); }
+});
+
 app.use('/api', (request, response) => response.status(404).json({ error: '接口不存在', code: 'NOT_FOUND' }));
 
 if (process.env.NODE_ENV === 'production') {
@@ -749,6 +842,7 @@ app.use((error, request, response, next) => {
 });
 
 let checkinTimer;
+let usageTimer;
 let shuttingDown = false;
 const httpServer = app.listen(port, host, () => {
   console.log(`AnyRouter Insights listening on http://${host}:${port}`);
@@ -761,17 +855,28 @@ const httpServer = app.listen(port, host, () => {
   void runScheduledCheckins();
   checkinTimer = setInterval(runScheduledCheckins, 15000);
   checkinTimer.unref();
+  const recordUsage = () => {
+    if (shuttingDown) return;
+    return usageService.tick().then(results => {
+      if (results.some(result => result.status === 'rejected')) console.error('部分账号消耗统计读取失败，将在下一次更新时重试');
+    }).catch(() => console.error('消耗统计更新失败，将在下一次更新时重试'));
+  };
+  void recordUsage();
+  usageTimer = setInterval(recordUsage, 5 * 60 * 1000);
+  usageTimer.unref();
 });
 
 async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   clearInterval(checkinTimer);
+  clearInterval(usageTimer);
   const timeout = setTimeout(() => process.exit(1), 110000);
   timeout.unref();
   await Promise.all([
     new Promise(resolve => httpServer.close(resolve)),
-    checkinService.waitForIdle()
+    checkinService.waitForIdle(),
+    usageService.waitForIdle()
   ]);
   await vaultWrites;
   clearTimeout(timeout);
