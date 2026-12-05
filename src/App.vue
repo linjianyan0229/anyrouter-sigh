@@ -35,6 +35,7 @@
         <el-menu-item index="accounts"><el-icon><UserFilled /></el-icon><span>账号监控</span></el-menu-item>
         <el-menu-item index="requests"><el-icon><Tickets /></el-icon><span>请求记录</span></el-menu-item>
         <el-menu-item index="checkins"><el-icon><Calendar /></el-icon><span>签到记录</span></el-menu-item>
+        <el-menu-item index="updates"><el-icon><Upload /></el-icon><span>系统更新</span></el-menu-item>
       </el-menu>
 
       <div class="sidebar-bottom">
@@ -50,17 +51,17 @@
     <main class="main-area">
       <header class="topbar">
         <div>
-          <p class="page-context">工作区 <span>/</span> {{ currentAccount?.name || '全部账号' }}</p>
+          <p class="page-context">工作区 <span>/</span> {{ activeView === 'updates' ? '服务管理' : currentAccount?.name || '全部账号' }}</p>
           <h1>{{ pageTitle }}</h1>
           <p class="page-description">{{ pageDescription }}</p>
         </div>
-        <div class="sync-meta" v-if="summary?.fetchedAt">
+        <div class="sync-meta" v-if="activeView !== 'updates' && summary?.fetchedAt">
           <span class="status-dot" :class="{ connected: !summary.stale && !summary.partial }"></span>
           <span>{{ summary.stale ? '上次更新' : '更新于' }} {{ formatTime(summary.fetchedAt) }}</span>
         </div>
       </header>
 
-      <div class="workspace-toolbar">
+      <div v-if="activeView !== 'updates'" class="workspace-toolbar">
         <div class="scope-control">
           <el-icon><User /></el-icon>
           <el-select v-model="activeAccountId" clearable placeholder="全部账号" class="account-switcher" aria-label="当前账号" @change="switchAccount">
@@ -74,9 +75,9 @@
         </div>
       </div>
 
-      <div v-if="pageError" class="page-alert"><el-icon><WarningFilled /></el-icon><span>{{ pageError }}</span><el-button text @click="currentAccount ? editAccount(currentAccount) : selectView('accounts')">检查凭据</el-button></div>
+      <div v-if="pageError && activeView !== 'updates'" class="page-alert"><el-icon><WarningFilled /></el-icon><span>{{ pageError }}</span><el-button text @click="currentAccount ? editAccount(currentAccount) : selectView('accounts')">检查凭据</el-button></div>
 
-      <div v-if="shownIssues.length" class="account-issues" role="status">
+      <div v-if="shownIssues.length && activeView !== 'updates'" class="account-issues" role="status">
         <strong>{{ activeAccountId ? '该账号数据读取未完成' : '部分账号读取未完成，汇总仅包含本次成功读取的数据' }}</strong>
         <div v-for="issue in shownIssues" :key="issue.accountId" class="account-issue">
           <span>{{ issue.accountName }} · {{ issue.error }}</span>
@@ -224,6 +225,7 @@
         </el-card>
       </template>
 
+      <template v-else-if="activeView === 'updates'"><UpdateManager :api="api" /></template>
       <template v-else>
         <section class="checkin-stats">
           <div><span><el-icon><CircleCheck /></el-icon>今日完成</span><strong>{{ checkinTodayLabel }}</strong></div>
@@ -290,10 +292,11 @@ import ElMessage from 'element-plus/es/components/message/index';
 import ElMessageBox from 'element-plus/es/components/message-box/index';
 import {
   ArrowRight, Calendar, Check, CircleCheck, Clock, Coin, Connection, DataAnalysis, DataLine, Delete, EditPen, Lock, Monitor,
-  Plus, Refresh, Search, Setting, SwitchButton, Tickets, User, UserFilled, Wallet, WarningFilled
+  Plus, Refresh, Search, Setting, SwitchButton, Tickets, Upload, User, UserFilled, Wallet, WarningFilled
 } from '@element-plus/icons-vue';
 
 const RequestUsage = defineAsyncComponent(() => import('./RequestUsage.vue'));
+const UpdateManager = defineAsyncComponent(() => import('./UpdateManager.vue'));
 const authenticated = ref(false);
 const loginPassword = ref('');
 const localLoginPassword = ref('');
@@ -349,12 +352,13 @@ const siteHost = computed(() => {
   if (!activeAccountId.value) return '全部账号 · ' + accounts.value.length;
   try { return new URL(currentAccount.value?.origin).host; } catch { return ''; }
 });
-const pageTitle = computed(() => ({ overview: '账户总览', accounts: '账号监控', requests: '请求记录', checkins: '签到记录' })[activeView.value]);
+const pageTitle = computed(() => ({ overview: '账户总览', accounts: '账号监控', requests: '请求记录', checkins: '签到记录', updates: '系统更新' })[activeView.value]);
 const pageDescription = computed(() => ({
   overview: '掌握账户额度、用量与签到奖励。',
   accounts: '管理账号资料，查看各账号的连接与额度状态。',
   requests: '查看各账号的每日、每周、每月消耗与请求明细。',
-  checkins: '安排每日签到，确认奖励与额度变化。'
+  checkins: '安排每日签到，确认奖励与额度变化。',
+  updates: '检测版本、安装更新，并管理自动更新计划。'
 })[activeView.value]);
 const currentMonth = computed(() => localDateKey(new Date()).slice(0, 7));
 const shownIssues = computed(() => activeView.value === 'requests' ? logIssues.value : summary.value?.issues || []);
@@ -411,7 +415,7 @@ async function login() {
     loginPassword.value = '';
     activeAccountId.value = '';
     await loadSettings();
-    await loadSummary();
+    if (activeView.value !== 'updates') await loadSummary();
     if (activeView.value === 'requests') await loadRequests();
   } catch (error) {
     loginError.value = error.message;
@@ -639,7 +643,7 @@ function selectView(view) {
   activeView.value = view;
   pageError.value = '';
   if (view === 'requests') void loadRequests();
-  if (view !== 'requests' && !summary.value) void loadSummary();
+  if (view !== 'requests' && view !== 'updates' && !summary.value) void loadSummary();
 }
 async function switchAccount(accountId) {
   activeAccountId.value = accountId || '';

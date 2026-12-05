@@ -7,5 +7,5 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/anyrouter
-ExecStart=/usr/bin/bash /opt/anyrouter/scripts/docker-update.sh
+ExecStart=/usr/bin/bash /opt/anyrouter/scripts/docker-update.sh --scheduled
 TimeoutStartSec=600

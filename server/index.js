@@ -5,11 +5,15 @@ import { ProxyAgent, setGlobalDispatcher } from 'undici';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { createVaultStore, parseCookieHeader } from './store.js';
 import { requestJson, UpstreamError } from './upstream.js';
 import { aggregateSummaries, mergeAccountLogs } from './data.js';
 import { createCheckinService, normalizeCheckinSchedule, validateCheckinSchedule, checkinDisplay, nextCheckinAt } from './checkin.js';
 import { createUsageService, buildUsageStatistics, requiredUsageDates, usageDateStart } from './usage.js';
+import { createUpdateService, compareVersions } from './update.js';
+import { launchNativeUpdater } from './native-updater.js';
 
 const serverDirectory = path.dirname(fileURLToPath(import.meta.url));
 const projectDirectory = path.resolve(serverDirectory, '..');
@@ -54,6 +58,19 @@ if (upstreamProxy) {
 const dataDirectory = path.resolve(process.env.DATA_DIR || path.join(projectDirectory, 'data'));
 const port = Number(process.env.PORT || 3000);
 const host = process.env.HOST || '127.0.0.1';
+let currentVersion = applicationPackage.version;
+if (!process.env.APP_REVISION && existsSync(path.join(projectDirectory, '.git'))) {
+  try {
+    const tag = execFileSync('git', ['describe', '--tags', '--abbrev=0'], { cwd: projectDirectory, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    if (/^v\d+\.\d+\.\d+$/.test(tag) && compareVersions(tag.slice(1), currentVersion) > 0) currentVersion = tag.slice(1);
+  } catch { /* A checkout without release tags uses package.json. */ }
+}
+const updateMode = process.env.UPDATE_MODE === 'docker' || existsSync('/.dockerenv') ? 'docker'
+  : process.env.NODE_ENV === 'production' ? 'native' : 'development';
+const updateService = await createUpdateService({
+  directory: dataDirectory, currentVersion, currentRevision: process.env.APP_REVISION || '', mode: updateMode,
+  launchNative: job => launchNativeUpdater({ projectDirectory, directory: dataDirectory, envFile: envPath, host, port, job }, shutdown)
+});
 const sessionCookieName = 'anyrouter_insights_session';
 const sessionLifetimeMs = 8 * 60 * 60 * 1000;
 const sessions = new Map();
@@ -406,7 +423,7 @@ app.use(express.json({ limit: '2mb' }));
 
 app.get('/api/health', (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
-  response.json({ status: 'ok', version: applicationPackage.version, revision: process.env.APP_REVISION || '' });
+  response.json({ status: 'ok', version: currentVersion, revision: process.env.APP_REVISION || '' });
 });
 
 app.get('/api/session', (request, response) => {
@@ -825,6 +842,30 @@ app.get('/api/data/usage', requireSession, async (request, response, next) => {
   } catch (error) { next(error); }
 });
 
+app.use('/api/updates', requireSession, (request, response, next) => {
+  response.setHeader('Cache-Control', 'no-store');
+  if (request.method !== 'GET') {
+    const origin = request.headers.origin;
+    if ((request.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(request.headers['sec-fetch-site'])) ||
+      (origin && new URL(origin).host !== request.headers.host)) {
+      return response.status(403).json({ error: '更新操作需要从本管理台发起', code: 'UPDATE_ORIGIN_REQUIRED' });
+    }
+  }
+  next();
+});
+app.get('/api/updates', async (request, response, next) => {
+  try { response.json(await updateService.status()); } catch (error) { next(error); }
+});
+app.post('/api/updates/check', async (request, response, next) => {
+  try { response.json(await updateService.check()); } catch (error) { next(error); }
+});
+app.put('/api/updates/settings', async (request, response, next) => {
+  try { response.json(await updateService.saveSettings(request.body)); } catch (error) { next(error); }
+});
+app.post('/api/updates/install', async (request, response, next) => {
+  try { response.status(202).json(await updateService.start()); } catch (error) { next(error); }
+});
+
 app.use('/api', (request, response) => response.status(404).json({ error: '接口不存在', code: 'NOT_FOUND' }));
 
 if (process.env.NODE_ENV === 'production') {
@@ -843,6 +884,7 @@ app.use((error, request, response, next) => {
 
 let checkinTimer;
 let usageTimer;
+let updateTimer;
 let shuttingDown = false;
 const httpServer = app.listen(port, host, () => {
   console.log(`AnyRouter Insights listening on http://${host}:${port}`);
@@ -864,22 +906,33 @@ const httpServer = app.listen(port, host, () => {
   void recordUsage();
   usageTimer = setInterval(recordUsage, 5 * 60 * 1000);
   usageTimer.unref();
+  const checkUpdates = () => {
+    if (!shuttingDown) void updateService.tick().catch(error => console.error('自动更新检测失败 ' + error.message));
+  };
+  checkUpdates();
+  updateTimer = setInterval(checkUpdates, 15000);
+  updateTimer.unref();
 });
 
-async function shutdown() {
+async function shutdown(updateWorker) {
   if (shuttingDown) return;
   shuttingDown = true;
   clearInterval(checkinTimer);
   clearInterval(usageTimer);
+  clearInterval(updateTimer);
   const timeout = setTimeout(() => process.exit(1), 110000);
   timeout.unref();
   await Promise.all([
     new Promise(resolve => httpServer.close(resolve)),
     checkinService.waitForIdle(),
-    usageService.waitForIdle()
+    usageService.waitForIdle(),
+    updateService.waitForIdle()
   ]);
   await vaultWrites;
   clearTimeout(timeout);
+  if (updateWorker?.connected) {
+    await new Promise(resolve => updateWorker.send('drained', resolve));
+  }
   process.exit(0);
 }
 process.on('SIGTERM', () => void shutdown());

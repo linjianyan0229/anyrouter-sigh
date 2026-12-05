@@ -7,10 +7,16 @@ exec 9>"$project_dir/.docker-update.lock"
 flock -n 9 || exit 0
 
 compose=(docker compose --project-directory "$project_dir" -f "$project_dir/docker-compose.yml")
-image="$("${compose[@]}" config --images)"
+image="$("${compose[@]}" config --images anyrouter)"
 if [[ "$image" == "anyrouter-insights:local" ]]; then
   printf '%s\n' '请先在 .env 中设置 ANYROUTER_IMAGE 为发布的镜像地址。' >&2
   exit 1
+fi
+
+# Web settings and the companion updater own scheduled installation.
+if [[ "${1:-}" == "--scheduled" || -n "${INVOCATION_ID:-}" ]]; then
+  printf '%s\n' '定时更新由管理台设置及 updater 容器执行。'
+  exit 0
 fi
 
 container_id="$("${compose[@]}" ps -aq anyrouter)"
@@ -22,11 +28,13 @@ fi
 "${compose[@]}" pull anyrouter
 new_image="$(docker image inspect --format '{{.Id}}' "$image")"
 if [[ "$previous_image" == "$new_image" ]] && [[ "$(docker inspect --format '{{.State.Health.Status}}' "$container_id")" == "healthy" ]]; then
+  "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 120 updater
   printf '%s\n' '镜像已是当前版本。'
   exit 0
 fi
 
 if "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 120 anyrouter; then
+  "${compose[@]}" up -d --no-build --pull never --wait --wait-timeout 120 updater
   printf '%s\n' 'AnyRouter 已更新，健康检查通过。'
   exit 0
 fi

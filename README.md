@@ -137,7 +137,24 @@ systemctl list-timers anyrouter-update.timer
 journalctl -u anyrouter-update.service
 ```
 
-定时器会每 15 分钟检查 latest 镜像。私有 GHCR 包需要为执行定时器的用户完成 docker login。回退到固定版本时修改 ANYROUTER_IMAGE 的版本标签，再运行更新脚本。
+系统更新页面管理定时检测。新版定时器将更新交给 updater 容器执行，已有 systemd 定时调用也会由脚本识别并交接。回退到固定版本时修改 ANYROUTER_IMAGE 的版本标签，再运行更新脚本。
+
+## 网页更新管理
+
+从侧栏进入“系统更新”，查看当前版本、最新版本、GitHub 更新日志与最近一次更新结果。“检测版本”读取仓库最新正式 Release，“立即更新”安装检测到的新版本。开启“自动静默更新”并保存后，服务端按设定间隔检测与安装，关闭页面后继续运行。默认关闭自动更新，默认检测间隔为 15 分钟，支持 5 至 1440 分钟。设置、检测结果及任务状态保存在数据目录，重启后继续保留。
+
+Docker 部署需要使用本版本的 docker-compose.yml，执行以下命令同时启动服务和更新容器。
+
+```bash
+docker compose pull
+docker compose up -d --no-build
+```
+
+updater 与主服务共享数据卷，通过挂载的 `/var/run/docker.sock` 调用宿主机 Docker Engine。更新容器以 root 运行，用于访问 Docker 套接字。主服务收到更新指令后写入任务，updater 下载指定版本镜像，核对镜像版本与源提交，再等待服务完成在途任务并重建主容器。容器端口、环境变量、数据卷和网络配置随更新保留。健康检查失败时恢复原容器，更新容器重启时会处理未完成的替换任务。主服务页面会显示更新容器是否就绪。
+
+生产版 Node 服务支持下载 Release 的 tar.gz 项目包，核对 GitHub 文件摘要、SHA256SUMS 和包内版本信息，在独立目录安装生产依赖，再停止原服务、替换程序文件并启动新版。更新失败时恢复备份。`.env` 和数据目录随更新保留。使用 `NODE_ENV=production npm start` 启动，并确保当前用户对项目目录有写入权限，且 npm 可执行。开发模式可以检测版本，安装操作由生产服务提供。
+
+更新会重启服务，重启完成后需要重新登录管理台。自动更新期间的连接中断由页面轮询处理。GitHub API 受限时页面显示错误并在下一轮检测时重试，可在 `.env` 中配置 `UPDATE_GITHUB_TOKEN` 提高 API 限额，Docker Compose 会将此变量传给主服务。
 
 ## 多账号与服务端刷新
 

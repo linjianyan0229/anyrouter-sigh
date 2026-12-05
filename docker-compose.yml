@@ -17,6 +17,8 @@ services:
       DATA_DIR: /app/data
       ENV_FILE: /app/data/runtime.env
       TZ: Asia/Shanghai
+      UPDATE_MODE: docker
+      UPDATE_GITHUB_TOKEN: ${UPDATE_GITHUB_TOKEN:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       APP_SECRET: ${APP_SECRET:-}
       UPSTREAM_PROXY: ${UPSTREAM_PROXY:-}
@@ -24,6 +26,31 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - anyrouter-data:/app/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  updater:
+    image: ${ANYROUTER_IMAGE:-anyrouter-insights:local}
+    build:
+      context: .
+    init: true
+    user: root
+    restart: unless-stopped
+    command: ["node", "server/docker-updater.js"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "const s=require('./data/update-agent.json');process.exit(Date.now()-Date.parse(s.updatedAt)<30000?0:1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    environment:
+      DATA_DIR: /app/data
+      TZ: Asia/Shanghai
+    volumes:
+      - anyrouter-data:/app/data
+      - /var/run/docker.sock:/var/run/docker.sock
     logging:
       driver: json-file
       options:

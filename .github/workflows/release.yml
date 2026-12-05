@@ -109,6 +109,32 @@ jobs:
           done
           test "$(docker inspect --format '{{.State.Health.Status}}' anyrouter-release-check)" = healthy
           docker exec anyrouter-release-check node -e "const fs=require('fs');if(!fs.readFileSync('/app/data/runtime.env').equals(fs.readFileSync('/app/data/runtime.env.check')))process.exit(1);"
+      - name: Verify web-triggered Docker update and rollback
+        env:
+          IMAGE: ${{ steps.version.outputs.image }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          REVISION: ${{ steps.version.outputs.sha }}
+        run: |
+          set -euo pipefail
+          docker volume create anyrouter-web-update-check
+          trap 'docker rm -f anyrouter-web-update-check anyrouter-web-update-worker >/dev/null 2>&1 || true; docker volume rm anyrouter-web-update-check >/dev/null 2>&1 || true' EXIT
+          docker run -d --name anyrouter-web-update-check -v anyrouter-web-update-check:/app/data "$IMAGE:$TAG"
+          for attempt in $(seq 1 40); do
+            if [ "$(docker inspect --format '{{.State.Health.Status}}' anyrouter-web-update-check)" = healthy ]; then break; fi
+            sleep 2
+          done
+          test "$(docker inspect --format '{{.State.Health.Status}}' anyrouter-web-update-check)" = healthy
+          docker exec anyrouter-web-update-check node -e "const fs=require('fs');fs.copyFileSync('/app/data/runtime.env','/app/data/runtime.env.check');"
+          docker build -t "$IMAGE:v0.0.0" --build-arg BASE="$IMAGE:$TAG" --build-arg REVISION="$REVISION" - <<'DOCKERFILE'
+          ARG BASE
+          FROM ${BASE}
+          ARG REVISION
+          LABEL org.opencontainers.image.version="0.0.0" org.opencontainers.image.revision=$REVISION
+          HEALTHCHECK --interval=1s --timeout=1s --start-period=1s --retries=2 CMD node -e "process.exit(1)"
+          DOCKERFILE
+          docker run --name anyrouter-web-update-worker --user root -v /var/run/docker.sock:/var/run/docker.sock -v anyrouter-web-update-check:/app/data -e UPDATE_TARGET_CONTAINER=anyrouter-web-update-check -e TEST_VERSION="$VERSION" -e TEST_REVISION="$REVISION" "$IMAGE:$TAG" node server/docker-update.integration.js
+          docker exec anyrouter-web-update-check node -e "const fs=require('fs');if(!fs.readFileSync('/app/data/runtime.env').equals(fs.readFileSync('/app/data/runtime.env.check')))process.exit(1);"
       - name: Publish release and update log
         id: publish
         run: npm run release:publish
