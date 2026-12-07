@@ -8,7 +8,7 @@
     "build": "vite build",
     "start": "node server/index.js",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "node --test server/*.test.js",
+    "test": "node --test server/*.test.js src/*.test.js",
     "release:prepare": "node scripts/release.mjs prepare",
     "release:pack": "node scripts/release.mjs pack",
     "release:publish": "node scripts/release.mjs publish"

@@ -1,3 +1,5 @@
+import { upstreamDiagnostic } from './upstream.js';
+
 function sumKnown(values, emptyValue = null) {
   const known = values.filter(value => typeof value === 'number' && Number.isFinite(value));
   return known.length ? known.reduce((total, value) => total + value, 0) : emptyValue;
@@ -9,7 +11,8 @@ export function aggregateSummaries(results, month) {
   const checkins = summaries.filter(summary => summary.checkin?.available && summary.checkin.month === month);
   const issues = results.flatMap(result => {
     const error = result.error || result.summary?.warning || result.summary?.checkin?.error;
-    return error ? [{ accountId: result.account.id, accountName: result.account.name, error }] : [];
+    const diagnostic = result.diagnostic || result.summary?.diagnostic || result.summary?.checkin?.diagnostic;
+    return error ? [{ accountId: result.account.id, accountName: result.account.name, error, ...(diagnostic ? { diagnostic } : {}) }] : [];
   });
   const emptyValue = results.length ? null : 0;
   const records = live.flatMap(({ account, summary }) =>
@@ -50,7 +53,7 @@ export async function mergeAccountLogs(accounts, { page, pageSize }, readPage) {
       const result = await readPage(account, 1, upstreamPageSize);
       return { account, ...result, page: 1, index: 0, consumed: 0 };
     } catch (error) {
-      return { account, records: [], total: 0, error: error.message };
+      return { account, records: [], total: 0, error: error.message, diagnostic: upstreamDiagnostic(error) };
     }
   }));
   const start = (page - 1) * pageSize;
@@ -80,7 +83,8 @@ export async function mergeAccountLogs(accounts, { page, pageSize }, readPage) {
     }
   }
   const issues = streams.filter(stream => stream.error).map(stream => ({
-    accountId: stream.account.id, accountName: stream.account.name, error: stream.error
+    accountId: stream.account.id, accountName: stream.account.name, error: stream.error,
+    ...(stream.diagnostic ? { diagnostic: stream.diagnostic } : {})
   }));
   return {
     scope: 'all', accountId: '', page, pageSize, source: 'upstream', records,

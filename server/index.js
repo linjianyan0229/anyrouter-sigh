@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createVaultStore, parseCookieHeader } from './store.js';
-import { requestJson, UpstreamError } from './upstream.js';
+import { requestJson, UpstreamError, upstreamDiagnostic } from './upstream.js';
 import { aggregateSummaries, mergeAccountLogs } from './data.js';
 import { createCheckinService, normalizeCheckinSchedule, validateCheckinSchedule, checkinDisplay, nextCheckinAt } from './checkin.js';
 import { createUsageService, buildUsageStatistics, requiredUsageDates, usageDateStart } from './usage.js';
@@ -176,6 +176,7 @@ function safeAccount(account) {
     verificationCookies: Object.fromEntries(verificationCookieNames.map(name => [name, Boolean(account.cookies?.[name])])),
     cookiesUpdatedAt: account.cookiesUpdatedAt || null,
     lastSyncError: account.lastSyncError || credentialError(account),
+    lastSyncDiagnostic: account.lastSyncError ? account.lastSyncDiagnostic || null : null,
     checkinSchedule: normalizeCheckinSchedule(account.checkinSchedule),
     todayCheckin: checkinDisplay(account),
     nextCheckinAt: nextCheckinAt(account),
@@ -623,7 +624,7 @@ async function readAccountSummary(account, month) {
       checkin = checkinProjection(checkinResult, month, scale);
       checkin.records = checkin.records.map(record => ({ ...checkinDisplay(account, record.date), ...record, status: 'confirmed' }));
     } catch (error) {
-      checkin = { available: false, error: error.message, month, records: [] };
+      checkin = { available: false, error: error.message, diagnostic: upstreamDiagnostic(error), month, records: [] };
     }
     if (profile.vaultReference !== accountById(account.id)) throw new UpstreamError('账号凭据已更新，请重新读取数据', 409, 'CREDENTIALS_CHANGED');
 
@@ -646,16 +647,19 @@ async function readAccountSummary(account, month) {
       settings: safeSettings(account),
       ...(statusResult?.error ? { warning: statusResult.error.message } : {})
     };
+    result.diagnostic = upstreamDiagnostic(statusResult?.error) || checkin.diagnostic || null;
     account.summaryCache = result;
     account.lastSyncError = result.warning || checkin.error || '';
+    account.lastSyncDiagnostic = result.diagnostic;
     if (!await persistMutableAccount(account)) throw new UpstreamError('账号凭据已更新，请重新读取数据', 409, 'CREDENTIALS_CHANGED');
     return result;
   } catch (error) {
     if (accountById(account.id) !== account) throw error;
     account.lastSyncError = error.message;
+    account.lastSyncDiagnostic = upstreamDiagnostic(error);
     await persistMutableAccount(account);
     if (account.summaryCache?.checkin?.month === month) {
-      return { ...account.summaryCache, stale: true, warning: error.message, settings: safeSettings(account) };
+      return { ...account.summaryCache, stale: true, warning: error.message, diagnostic: account.lastSyncDiagnostic, settings: safeSettings(account) };
     }
     throw error;
   }
@@ -717,6 +721,7 @@ async function readAccountUsageTotals(account, { from, to }) {
   try { aggregate = (await authorizedRequest(account, `/api/data/self?${params}`)).result?.data; }
   catch (error) {
     if (error.code === 'CREDENTIALS_CHANGED') throw error;
+    if (['UPSTREAM_RATE_LIMITED', 'UPSTREAM_CAPTCHA_REQUIRED', 'UPSTREAM_CHALLENGE_FAILED', 'UPSTREAM_FORBIDDEN'].includes(error.code)) throw error;
     return null;
   }
   if (!Array.isArray(aggregate)) return null;
@@ -750,7 +755,7 @@ async function readSummarySelection(accountId, month) {
     try {
       return { account, summary: await readAccountSummary(account, month) };
     } catch (error) {
-      return { account, error: error.message, cause: error };
+      return { account, error: error.message, diagnostic: upstreamDiagnostic(error), cause: error };
     }
   }));
   if (accounts.some(account => accountById(account.id) !== account)) {
@@ -834,7 +839,8 @@ app.get('/api/data/usage', requireSession, async (request, response, next) => {
       throw new UpstreamError('账号列表或凭据已更新，请重新读取统计', 409, 'CREDENTIALS_CHANGED');
     }
     const issues = results.flatMap((result, index) => result.status === 'rejected' ? [{
-      accountId: accounts[index].id, accountName: accounts[index].name, error: result.reason.message
+      accountId: accounts[index].id, accountName: accounts[index].name, error: result.reason.message,
+      ...(upstreamDiagnostic(result.reason) ? { diagnostic: upstreamDiagnostic(result.reason) } : {})
     }] : []);
     const statistics = buildUsageStatistics(accounts, options, issues);
     statistics.scope = request.query.accountId ? 'account' : 'all';
@@ -879,7 +885,9 @@ if (process.env.NODE_ENV === 'production') {
 app.use((error, request, response, next) => {
   if (response.headersSent) return next(error);
   const status = Number.isInteger(error.status) ? error.status : 400;
-  response.status(status).json({ error: error.message || '请求失败', code: error.code || 'REQUEST_ERROR' });
+  const diagnostic = upstreamDiagnostic(error);
+  if (diagnostic?.retryAt) response.setHeader('Retry-After', String(Math.max(0, Math.ceil((Date.parse(diagnostic.retryAt) - Date.now()) / 1000))));
+  response.status(status).json({ error: error.message || '请求失败', code: error.code || 'REQUEST_ERROR', ...(diagnostic ? { diagnostic } : {}) });
 });
 
 let checkinTimer;

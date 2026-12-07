@@ -80,8 +80,9 @@
       <div v-if="shownIssues.length && activeView !== 'updates'" class="account-issues" role="status">
         <strong>{{ activeAccountId ? '该账号数据读取未完成' : '部分账号读取未完成，汇总仅包含本次成功读取的数据' }}</strong>
         <div v-for="issue in shownIssues" :key="issue.accountId" class="account-issue">
-          <span>{{ issue.accountName }} · {{ issue.error }}</span>
-          <el-button text type="primary" @click="editAccount(accounts.find(account => account.id === issue.accountId))">补充凭据</el-button>
+          <span>{{ issue.accountName }} · {{ issue.error }}<small v-if="issue.diagnostic" style="display: block; margin-top: 4px">上游 HTTP {{ issue.diagnostic.upstreamStatus }} · {{ issue.diagnostic.endpoint }} · 检测于 {{ formatTime(issue.diagnostic.observedAt) }}</small></span>
+          <el-button v-if="issue.diagnostic?.kind !== 'rate-limit'" text type="primary" @click="editAccount(accounts.find(account => account.id === issue.accountId))">补充凭据</el-button>
+          <el-button v-if="issue.diagnostic?.kind === 'captcha'" tag="a" :href="accounts.find(account => account.id === issue.accountId)?.origin" target="_blank" rel="noopener noreferrer" text type="primary">打开站点手动验证</el-button>
         </div>
       </div>
 
@@ -108,6 +109,7 @@
             </div>
             <p v-if="account.summary?.fetchedAt" class="account-sync-time">{{ account.lastSyncError ? '上次成功读取' : '数据更新' }} {{ formatTime(account.summary.fetchedAt) }}</p>
             <p v-if="account.lastSyncError" class="account-sync-error">{{ account.lastSyncError }}</p>
+            <el-button v-if="account.lastSyncDiagnostic?.kind === 'captcha'" tag="a" :href="account.origin" target="_blank" rel="noopener noreferrer" text type="primary">打开站点手动验证</el-button>
             <button class="account-schedule-link" :aria-label="account.name + ' 签到设置'" @click="openCheckinSettings(account)">
               <span class="schedule-link-icon"><el-icon><Clock /></el-icon></span>
               <span><strong>{{ account.checkinSchedule?.enabled ? '每日 ' + account.checkinSchedule.time + ' 签到' : '定时签到未开启' }}</strong><small>{{ account.todayCheckin?.status === 'confirmed' ? '今日已签到 · 调整签到计划' : '设置该账号的签到计划' }}</small></span>
@@ -613,7 +615,6 @@ async function loadUsage(force = false) {
   const requestId = ++usageRequest;
   const accountId = activeAccountId.value;
   loadingUsage.value = true;
-  usageStatistics.value = null;
   usageError.value = '';
   try {
     const query = new URLSearchParams({ accountId, from: dateRange.value[0], to: dateRange.value[1],
@@ -623,7 +624,10 @@ async function loadUsage(force = false) {
     usageStatistics.value = result;
     return { ok: !result.partial };
   } catch (error) {
-    if (requestId === usageRequest) usageError.value = error.message;
+    if (requestId === usageRequest) {
+      usageStatistics.value = null;
+      usageError.value = error.message;
+    }
     return { ok: false };
   } finally { if (requestId === usageRequest) loadingUsage.value = false; }
 }
