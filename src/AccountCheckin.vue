@@ -1,41 +1,61 @@
 <template>
   <section class="account-checkin" :class="{ 'account-checkin-confirmed': confirmed }" :aria-label="account.name + ' 签到状态'">
-    <div class="checkin-card-heading">
+    <div class="checkin-card-head">
       <div class="account-identity">
-        <el-avatar class="account-avatar">{{ account.name.slice(0, 1).toUpperCase() }}</el-avatar>
-        <div><h3>{{ account.name }}</h3><p>ID {{ account.userId || '—' }}</p></div>
+        <span class="account-monogram">{{ account.name.slice(0, 1).toUpperCase() }}</span>
+        <div>
+          <h3>{{ account.name }}</h3>
+          <p>ID {{ account.userId || '—' }}</p>
+        </div>
       </div>
       <el-tag :type="confirmed ? 'success' : result.status === 'failed' ? 'danger' : 'info'" effect="light" round>
         <el-icon v-if="confirmed"><CircleCheck /></el-icon>{{ confirmed ? '已确认' : running ? '执行中' : result.status === 'failed' ? '待重试' : '待签到' }}
       </el-tag>
     </div>
 
-    <div class="checkin-reward" aria-live="polite">
-      <span>{{ confirmed ? '今日签到' : '今日状态' }}</span>
-      <Transition name="status" mode="out-in">
-        <strong :key="statusText" :class="{ 'checkin-confirmed': confirmed, 'checkin-status-text': !confirmed || result.reward == null }">{{ statusText }}</strong>
-      </Transition>
+    <div class="checkin-card-middle">
+      <div class="checkin-reward-col" aria-live="polite">
+        <span>{{ confirmed ? '今日签到奖励' : '今日状态' }}</span>
+        <Transition name="status" mode="out-in">
+          <strong :key="statusText" :class="{ 'checkin-confirmed': confirmed, 'checkin-status-text': !confirmed || result.reward == null }">{{ statusText }}</strong>
+        </Transition>
+      </div>
+
+      <div v-if="result.balanceBefore != null && result.balanceAfter != null" class="checkin-delta-col">
+        <div><span>签到前</span><strong>{{ currency(result.balanceBefore) }}</strong></div>
+        <el-icon><Right /></el-icon>
+        <div><span>签到后</span><strong>{{ currency(result.balanceAfter) }}</strong></div>
+      </div>
+      <div v-else class="checkin-current-note">
+        <span>当前余额</span>
+        <strong>{{ currency(account.summary?.user?.quota) }}</strong>
+        <small>{{ confirmed ? '签到前余额未记录' : '签到后记录额度变动' }}</small>
+      </div>
     </div>
 
-    <div v-if="result.balanceBefore != null && result.balanceAfter != null" class="checkin-balance-change">
-      <div><span>签到前额度</span><strong>{{ currency(result.balanceBefore) }}</strong></div>
-      <el-icon><Right /></el-icon>
-      <div><span>签到后额度</span><strong>{{ currency(result.balanceAfter) }}</strong></div>
-    </div>
-    <div v-else class="checkin-current-balance">
-      <span>当前额度 <strong>{{ currency(account.summary?.user?.quota) }}</strong></span>
-      <small>{{ confirmed ? '签到前余额未记录' : '签到后将记录额度变化' }}</small>
-    </div>
-    <p v-if="result.status === 'failed' || result.status === 'pending'" class="checkin-run-message" role="status"><el-icon><Warning /></el-icon>{{ result.message }}</p>
+    <p v-if="result.status === 'failed' || result.status === 'pending'" class="checkin-run-message" role="status">
+      <el-icon><Warning /></el-icon>{{ result.message }}
+    </p>
 
-    <div class="checkin-schedule-row">
-      <el-icon><Clock /></el-icon>
-      <span>{{ account.checkinSchedule?.enabled ? '每日 ' + account.checkinSchedule.time + ' · 北京时间' : '定时签到未开启' }}</span>
-    </div>
-    <p v-if="account.nextCheckinAt" class="checkin-next-time">下次执行 {{ formatTime(account.nextCheckinAt) }}</p>
-    <div class="checkin-action-row">
-      <el-button :icon="Setting" @click="$emit('configure', account)">签到设置</el-button>
-      <el-button type="primary" :icon="confirmed ? Check : Calendar" :loading="running" :disabled="confirmed" @click="$emit('run', account)">{{ confirmed ? '今日已签到' : '立即签到' }}</el-button>
+    <div class="checkin-card-foot">
+      <div class="checkin-schedule-meta">
+        <span><el-icon><Clock /></el-icon>{{ account.checkinSchedule?.enabled ? '每日 ' + account.checkinSchedule.time + ' · 北京时间' : '定时签到未开启' }}</span>
+        <small v-if="account.nextCheckinAt">下次执行 {{ formatTime(account.nextCheckinAt) }}</small>
+      </div>
+      <div class="checkin-card-actions">
+        <el-button size="small" :icon="Setting" @click="$emit('configure', account)">计划</el-button>
+        <el-button
+          size="small"
+          :type="confirmed ? 'default' : 'primary'"
+          :class="{ 'checkin-done-btn': confirmed }"
+          :icon="confirmed ? Check : Calendar"
+          :loading="running"
+          :disabled="confirmed"
+          @click="$emit('run', account)"
+        >
+          {{ confirmed ? '已签到' : '立即签到' }}
+        </el-button>
+      </div>
     </div>
   </section>
 </template>

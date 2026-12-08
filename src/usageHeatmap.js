@@ -5,17 +5,19 @@ export const WEEKDAY_SHORT = ['一', '二', '三', '四', '五', '六', '日'];
 export const MONTH_LABELS = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'];
 
 export const HEATMAP_PALETTE = [
-  '#edf2ef', // 0: zero
-  '#c7e7d8', // 1: low
-  '#7ec8ac', // 2: medium-low
-  '#379e7c', // 3: medium-high
-  '#156852'  // 4: peak
+  '#f0f1f5', // 0: zero
+  '#d6e0ff', // 1: low
+  '#9cb4ff', // 2: medium-low
+  '#4e73f0', // 3: medium-high
+  '#1f3db8'  // 4: peak
 ];
 
+export const SELECTED_BORDER_COLOR = '#14161c';
+
 export const INCOMPLETE_TILE = {
-  color: '#f6efe0',
-  textColor: '#8d6c34',
-  subColor: '#a6864c'
+  color: '#fdf3df',
+  textColor: '#9a6412',
+  subColor: '#b37b25'
 };
 
 export function parseUtcDate(dateStr) {
@@ -140,9 +142,9 @@ export function createLevelScale(buckets, metric) {
 
 export function tileTextColors(level) {
   if (level === -1) return { primary: INCOMPLETE_TILE.textColor, secondary: INCOMPLETE_TILE.subColor };
-  if (level >= 3) return { primary: '#ffffff', secondary: 'rgba(255, 255, 255, 0.8)' };
-  if (level >= 1) return { primary: '#174437', secondary: '#366858' };
-  return { primary: '#7a9085', secondary: '#97aba0' };
+  if (level >= 3) return { primary: '#ffffff', secondary: 'rgba(255, 255, 255, 0.82)' };
+  if (level >= 1) return { primary: '#1b2b68', secondary: '#45599c' };
+  return { primary: '#6f7485', secondary: '#969ba9' };
 }
 
 export function computeHeatmapStats(dailyBuckets, metric) {
@@ -190,7 +192,7 @@ function buildDailyCalendarMatrix(buckets, scale, metric, { selectedDate, today,
       level,
       itemStyle: {
         borderRadius: compact ? 5 : 7,
-        borderColor: isSelected ? '#0b5a49' : '#ffffff',
+        borderColor: isSelected ? SELECTED_BORDER_COLOR : '#ffffff',
         borderWidth: isSelected ? 2 : compact ? 3 : 4
       },
       label: {
@@ -300,7 +302,7 @@ function buildDailyContributionMap(buckets, scale, metric, { selectedDate, today
       level,
       itemStyle: {
         borderRadius: radius,
-        borderColor: isSelected ? '#0b5a49' : '#ffffff',
+        borderColor: isSelected ? SELECTED_BORDER_COLOR : '#ffffff',
         borderWidth: isSelected ? 2 : gap
       },
       label: showDayNum

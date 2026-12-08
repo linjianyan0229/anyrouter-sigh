@@ -80,7 +80,7 @@ async function pack() {
   const packageDirectory = path.join(stagingDirectory, packageName);
   await mkdir(packageDirectory, { recursive: true });
   await mkdir(outputDirectory, { recursive: true });
-  const include = ['dist', 'server', 'src', 'scripts', 'deploy', '.github', 'package.json', 'package-lock.json',
+  const include = ['dist', 'public', 'server', 'src', 'scripts', 'deploy', '.github', 'package.json', 'package-lock.json',
     'index.html', 'vite.config.js', 'Dockerfile', 'docker-compose.yml', '.dockerignore', '.gitignore', '.gitattributes', '.env.example', 'README.md'];
   for (const name of include) {
     const source = path.join(root, name);

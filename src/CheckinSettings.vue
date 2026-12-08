@@ -1,9 +1,9 @@
 <template>
   <el-dialog
     v-model="visible"
-    title="签到设置"
+    title="自动签到计划"
     class="checkin-settings-dialog"
-    width="min(480px, calc(100vw - 32px))"
+    width="min(470px, calc(100vw - 32px))"
     align-center
     destroy-on-close
     :close-on-click-modal="!saving"
@@ -11,15 +11,23 @@
     :show-close="!saving"
   >
     <div v-if="account" class="schedule-account">
-      <el-avatar class="account-avatar">{{ account.name.slice(0, 1).toUpperCase() }}</el-avatar>
-      <div><strong>{{ account.name }}</strong><p>{{ account.origin }}</p></div>
+      <span class="account-monogram">{{ account.name.slice(0, 1).toUpperCase() }}</span>
+      <div>
+        <strong>{{ account.name }}</strong>
+        <p>{{ account.origin }}</p>
+      </div>
       <el-icon class="schedule-account-icon"><Calendar /></el-icon>
     </div>
+
     <el-form class="checkin-settings-form" label-position="top" :disabled="saving || !account" @submit.prevent="submit">
       <div class="schedule-toggle-row">
-        <div><label for="checkin-schedule-enabled">每日自动签到</label><p>{{ draft.enabled ? '按设定时间执行签到并核对奖励' : '开启后每天自动执行签到' }}</p></div>
+        <div>
+          <label for="checkin-schedule-enabled">每日自动签到</label>
+          <p>{{ draft.enabled ? '按设定时间执行签到并自动核对奖励' : '开启后服务端每天自动执行签到' }}</p>
+        </div>
         <el-switch id="checkin-schedule-enabled" v-model="draft.enabled" aria-label="每日自动签到" />
       </div>
+
       <div class="schedule-time-panel" :class="{ 'schedule-time-panel-enabled': draft.enabled }">
         <el-form-item label="签到时间（北京时间）">
           <el-time-picker v-model="draft.time" format="HH:mm" value-format="HH:mm" :clearable="false" :disabled="!draft.enabled" placeholder="选择每日签到时间" />
@@ -29,9 +37,15 @@
           <Transition name="status" mode="out-in"><span :key="previewText">{{ previewText }}</span></Transition>
         </div>
       </div>
-      <p class="schedule-help"><el-icon><InfoFilled /></el-icon><span>需保持服务运行。启动时补签当天错过的任务，失败后每 5 分钟重试。</span></p>
+
+      <p class="schedule-help">
+        <el-icon><InfoFilled /></el-icon>
+        <span>需保持本地服务运行。服务启动时会自动补签当天错过的任务，失败后每 5 分钟重试。</span>
+      </p>
     </el-form>
+
     <el-alert v-if="validationError || error || !account" :title="validationError || error || '该账号已不存在，请关闭后重试'" type="error" :closable="false" show-icon />
+
     <template #footer>
       <el-button :disabled="saving" @click="visible = false">取消</el-button>
       <el-button type="primary" :loading="saving" :disabled="!account" @click="submit">保存签到设置</el-button>

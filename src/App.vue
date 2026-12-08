@@ -1,304 +1,728 @@
 <template>
   <el-config-provider :locale="zhCn">
-  <div v-if="!authenticated" class="login-screen">
-    <section class="login-panel">
-      <div class="brand-mark"><el-icon><DataAnalysis /></el-icon></div>
-      <p class="eyebrow">PERSONAL USAGE CONSOLE</p>
-      <h1>AnyRouter Insights</h1>
-      <p class="muted login-copy">登录本地管理台，查看账号额度、请求记录与签到历史。</p>
-      <div v-if="localLoginPassword" class="local-login-password">
-        <span>本机登录密码</span>
-        <code>{{ localLoginPassword }}</code>
-        <el-button text type="primary" @click="loginPassword = localLoginPassword">填入密码</el-button>
-      </div>
-      <el-form @submit.prevent="login">
-        <el-form-item label="管理密码">
-          <el-input v-model="loginPassword" type="password" show-password autocomplete="current-password" placeholder="输入首次启动时生成的密码" @keyup.enter="login" />
-        </el-form-item>
-        <el-button type="primary" class="wide-button" :loading="loginBusy" @click="login">登录管理台</el-button>
-      </el-form>
-      <p v-if="loginError" class="form-error">{{ loginError }}</p>
-      <p class="login-footnote">凭据只保存在此电脑的服务端。</p>
-    </section>
-  </div>
-
-  <div v-else class="app-frame">
-    <aside class="sidebar">
-      <div class="brand-lockup">
-        <div class="brand-mark small"><el-icon><DataAnalysis /></el-icon></div>
-        <div><strong>AnyRouter</strong><span>INSIGHTS</span></div>
-      </div>
-
-      <div class="workspace-label">工作区</div>
-      <el-menu :default-active="activeView" class="side-menu" @select="selectView">
-        <el-menu-item index="overview"><el-icon><Monitor /></el-icon><span>总览</span></el-menu-item>
-        <el-menu-item index="accounts"><el-icon><UserFilled /></el-icon><span>账号监控</span></el-menu-item>
-        <el-menu-item index="requests"><el-icon><Tickets /></el-icon><span>请求记录</span></el-menu-item>
-        <el-menu-item index="checkins"><el-icon><Calendar /></el-icon><span>签到记录</span></el-menu-item>
-        <el-menu-item index="updates"><el-icon><Upload /></el-icon><span>系统更新</span></el-menu-item>
-      </el-menu>
-
-      <div class="sidebar-bottom">
-        <div class="site-pill">
-          <span class="status-dot" :class="summary && !summary.stale && accounts.length ? 'connected' : ''"></span>
-          <div class="site-pill-copy"><strong>{{ siteHost || '尚未配置站点' }}</strong><span>{{ connectionLabel }}</span></div>
-          <el-button text circle aria-label="配置账号" @click="currentAccount ? editAccount(currentAccount) : openSettings()"><el-icon><Setting /></el-icon></el-button>
+    <!-- PAGE 1: SPLIT ARCHITECTURAL LOGIN -->
+    <div v-if="!authenticated" class="auth-split">
+      <aside class="auth-showcase">
+        <div class="auth-brand">
+          <BrandIcon :size="44" />
+          <div class="auth-brand-text">
+            <strong>AnyRouter</strong>
+            <span>INSIGHTS CONSOLE</span>
+          </div>
         </div>
-        <el-button text class="logout-button" @click="logout"><el-icon><SwitchButton /></el-icon>退出管理台</el-button>
-      </div>
-    </aside>
 
-    <main class="main-area">
-      <header class="topbar">
-        <div>
-          <p class="page-context">工作区 <span>/</span> {{ activeView === 'updates' ? '服务管理' : currentAccount?.name || '全部账号' }}</p>
-          <h1>{{ pageTitle }}</h1>
-          <p class="page-description">{{ pageDescription }}</p>
+        <div class="auth-hero">
+          <span class="auth-kicker"><i></i>本地私有部署 · 实时遥测</span>
+          <h1>掌控每一次 API 调用与额度脉动</h1>
+          <p>在一个极简高速的本地控制台里，统一追踪多账号额度余额、消费热力分布、每日定时签到与版本升级。</p>
+
+          <div class="auth-pillars">
+            <div class="auth-pillar">
+              <span class="auth-pillar-icon"><el-icon><DataLine /></el-icon></span>
+              <div>
+                <strong>消费热力图与多维统计</strong>
+                <span>支持日/周/月与额度/请求双维度切换，点击格子直达当日明细。</span>
+              </div>
+            </div>
+            <div class="auth-pillar">
+              <span class="auth-pillar-icon"><el-icon><Calendar /></el-icon></span>
+              <div>
+                <strong>北京时间自动签到调度</strong>
+                <span>按账号独立安排每日签到计划，自动校验奖励与前后余额变动。</span>
+              </div>
+            </div>
+            <div class="auth-pillar">
+              <span class="auth-pillar-icon"><el-icon><Lock /></el-icon></span>
+              <div>
+                <strong>凭据全程本地加密存储</strong>
+                <span>访问令牌与验证 Cookie 仅加密保存在本机服务端，不经过任何第三方。</span>
+              </div>
+            </div>
+          </div>
         </div>
-        <div class="sync-meta" v-if="activeView !== 'updates' && summary?.fetchedAt">
-          <span class="status-dot" :class="{ connected: !summary.stale && !summary.partial }"></span>
-          <span>{{ summary.stale ? '上次更新' : '更新于' }} {{ formatTime(summary.fetchedAt) }}</span>
+
+        <div class="auth-footnote">
+          <el-icon><Lock /></el-icon>
+          <span>AnyRouter Insights · Local Encrypted Telemetry</span>
+        </div>
+      </aside>
+
+      <main class="auth-stage">
+        <section class="auth-card">
+          <p class="auth-card-eyebrow">Admin Sign In</p>
+          <h2>登录管理台</h2>
+          <p class="auth-card-sub">输入本机管理密码以进入工作区。</p>
+
+          <div v-if="localLoginPassword" class="local-login-password">
+            <div class="local-login-password-top">
+              <span>检测到本机初始登录密码</span>
+              <el-button text type="primary" size="small" @click="loginPassword = localLoginPassword">一键填入</el-button>
+            </div>
+            <code>{{ localLoginPassword }}</code>
+          </div>
+
+          <el-form label-position="top" @submit.prevent="login">
+            <el-form-item label="管理密码">
+              <el-input
+                v-model="loginPassword"
+                type="password"
+                show-password
+                autocomplete="current-password"
+                placeholder="输入首次启动时生成的管理密码"
+                @keyup.enter="login"
+              />
+            </el-form-item>
+            <el-button type="primary" class="wide-button" :loading="loginBusy" @click="login">进入控制台</el-button>
+          </el-form>
+          <p v-if="loginError" class="form-error" role="alert">{{ loginError }}</p>
+          <p class="auth-card-note">凭据仅保存于此电脑的服务端数据目录。</p>
+        </section>
+      </main>
+    </div>
+
+    <!-- MAIN SHELL: TOP COMMAND HEADER + CANVAS -->
+    <div v-else class="shell">
+      <header class="command-header">
+        <div class="command-header-inner">
+          <button type="button" class="header-brand" @click="selectView('overview')">
+            <BrandIcon :size="34" />
+            <div>
+              <strong>AnyRouter</strong>
+              <span>INSIGHTS</span>
+            </div>
+          </button>
+
+          <nav class="top-nav" aria-label="主导航">
+            <button
+              v-for="item in navItems"
+              :key="item.key"
+              type="button"
+              class="top-nav-item"
+              :class="{ 'is-active': activeView === item.key }"
+              @click="selectView(item.key)"
+            >
+              <el-icon><component :is="item.icon" /></el-icon>
+              <span>{{ item.label }}</span>
+            </button>
+          </nav>
+
+          <div class="header-controls">
+            <div v-if="activeView !== 'updates'" class="scope-pill">
+              <span class="status-dot" :class="summary && !summary.stale && accounts.length ? 'connected' : ''"></span>
+              <el-select
+                v-model="activeAccountId"
+                clearable
+                placeholder="全部账号"
+                class="account-switcher"
+                aria-label="当前账号"
+                @change="switchAccount"
+              >
+                <el-option label="全部账号" value="" />
+                <el-option v-for="account in accounts" :key="account.id" :label="account.name" :value="account.id" />
+              </el-select>
+            </div>
+
+            <el-tooltip v-if="activeView !== 'updates'" :content="activeAccountId ? '编辑账号资料' : '添加账号'" placement="bottom">
+              <button
+                type="button"
+                class="header-icon-btn"
+                :aria-label="activeAccountId ? '账号资料' : '添加账号'"
+                @click="currentAccount ? editAccount(currentAccount) : openSettings()"
+              >
+                <el-icon><component :is="activeAccountId ? EditPen : Plus" /></el-icon>
+              </button>
+            </el-tooltip>
+
+            <el-button
+              v-if="activeView !== 'updates'"
+              type="primary"
+              class="header-refresh-btn"
+              :icon="Refresh"
+              :loading="refreshing || loadingSummary || loadingLogs"
+              :disabled="!accounts.length"
+              @click="refreshData()"
+            >
+              <span>{{ activeAccountId ? '刷新' : '刷新全部' }}</span>
+            </el-button>
+
+            <el-tooltip content="退出管理台" placement="bottom">
+              <button type="button" class="header-icon-btn is-danger" aria-label="退出管理台" @click="logout">
+                <el-icon><SwitchButton /></el-icon>
+              </button>
+            </el-tooltip>
+          </div>
         </div>
       </header>
 
-      <div v-if="activeView !== 'updates'" class="workspace-toolbar">
-        <div class="scope-control">
-          <el-icon><User /></el-icon>
-          <el-select v-model="activeAccountId" clearable placeholder="全部账号" class="account-switcher" aria-label="当前账号" @change="switchAccount">
-            <el-option label="全部账号" value="" />
-            <el-option v-for="account in accounts" :key="account.id" :label="account.name" :value="account.id" />
-          </el-select>
-        </div>
-        <div class="topbar-actions">
-          <el-button :icon="activeAccountId ? EditPen : Plus" @click="currentAccount ? editAccount(currentAccount) : openSettings()">{{ activeAccountId ? '账号资料' : '添加账号' }}</el-button>
-          <el-button type="primary" :icon="Refresh" :loading="refreshing || loadingSummary || loadingLogs" :disabled="!accounts.length" @click="refreshData()">{{ activeAccountId ? '刷新账号' : '刷新全部' }}</el-button>
-        </div>
-      </div>
+      <nav class="mobile-dock" aria-label="移动导航">
+        <button
+          v-for="item in navItems"
+          :key="item.key"
+          type="button"
+          class="mobile-dock-item"
+          :class="{ 'is-active': activeView === item.key }"
+          @click="selectView(item.key)"
+        >
+          <el-icon><component :is="item.icon" /></el-icon>
+          <span>{{ item.shortLabel }}</span>
+        </button>
+      </nav>
 
-      <div v-if="pageError && activeView !== 'updates'" class="page-alert"><el-icon><WarningFilled /></el-icon><span>{{ pageError }}</span><el-button text @click="currentAccount ? editAccount(currentAccount) : selectView('accounts')">检查凭据</el-button></div>
-
-      <div v-if="shownIssues.length && activeView !== 'updates'" class="account-issues" role="status">
-        <strong>{{ activeAccountId ? '该账号数据读取未完成' : '部分账号读取未完成，汇总仅包含本次成功读取的数据' }}</strong>
-        <div v-for="issue in shownIssues" :key="issue.accountId" class="account-issue">
-          <span>{{ issue.accountName }} · {{ issue.error }}<small v-if="issue.diagnostic" style="display: block; margin-top: 4px">上游 HTTP {{ issue.diagnostic.upstreamStatus }} · {{ issue.diagnostic.endpoint }} · 检测于 {{ formatTime(issue.diagnostic.observedAt) }}</small></span>
-          <el-button v-if="issue.diagnostic?.kind !== 'rate-limit'" text type="primary" @click="editAccount(accounts.find(account => account.id === issue.accountId))">补充凭据</el-button>
-          <el-button v-if="issue.diagnostic?.kind === 'captcha'" tag="a" :href="accounts.find(account => account.id === issue.accountId)?.origin" target="_blank" rel="noopener noreferrer" text type="primary">打开站点手动验证</el-button>
-        </div>
-      </div>
-
-      <Transition name="page" mode="out-in">
-      <div :key="activeView" class="view-content">
-      <template v-if="activeView === 'accounts'">
-        <section class="filter-bar account-monitor-heading">
-          <div class="filter-copy"><h2>账号列表 <span class="section-count">{{ visibleAccounts.length }}</span></h2></div>
-        </section>
-        <TransitionGroup v-if="accounts.length" name="card-list" tag="section" class="account-grid">
-          <el-card v-for="(account, index) in visibleAccounts" :key="account.id" class="account-card" shadow="never" :class="{ 'account-card-active': account.id === activeAccountId }" :style="{ '--card-delay': Math.min(index, 6) * 45 + 'ms' }">
-            <div class="account-card-heading">
-              <div class="account-identity"><el-avatar class="account-avatar">{{ account.name.slice(0, 1).toUpperCase() }}</el-avatar><div><h3>{{ account.name }}</h3><p>ID {{ account.userId || '—' }}</p></div></div>
-              <el-tag v-if="account.lastSyncError" size="small" type="warning" effect="light">需检查</el-tag>
-              <el-tag v-else-if="account.summary" size="small" type="success" effect="light">已连接</el-tag>
-              <el-tag v-else size="small" effect="plain">待读取</el-tag>
-            </div>
-            <p class="account-origin">{{ account.origin }}</p>
-            <div class="account-balance" :class="{ 'account-balance-empty': !account.summary }"><span>可用额度</span><strong>{{ currency(account.summary?.user?.quota) }}</strong></div>
-            <div class="account-card-stats">
-              <div><span>累计消耗</span><strong>{{ currency(account.summary?.user?.usedQuota) }}</strong></div>
-              <div><span>API 请求</span><strong>{{ number(account.summary?.user?.requestCount) }}</strong></div>
-              <div><span>本月签到</span><strong>{{ account.summary?.checkin?.checkinCount ?? '—' }}</strong></div>
-            </div>
-            <p v-if="account.summary?.fetchedAt" class="account-sync-time">{{ account.lastSyncError ? '上次成功读取' : '数据更新' }} {{ formatTime(account.summary.fetchedAt) }}</p>
-            <p v-if="account.lastSyncError" class="account-sync-error">{{ account.lastSyncError }}</p>
-            <el-button v-if="account.lastSyncDiagnostic?.kind === 'captcha'" tag="a" :href="account.origin" target="_blank" rel="noopener noreferrer" text type="primary">打开站点手动验证</el-button>
-            <button class="account-schedule-link" :aria-label="account.name + ' 签到设置'" @click="openCheckinSettings(account)">
-              <span class="schedule-link-icon"><el-icon><Clock /></el-icon></span>
-              <span><strong>{{ account.checkinSchedule?.enabled ? '每日 ' + account.checkinSchedule.time + ' 签到' : '定时签到未开启' }}</strong><small>{{ account.todayCheckin?.status === 'confirmed' ? '今日已签到 · 调整签到计划' : '设置该账号的签到计划' }}</small></span>
-              <el-icon class="schedule-link-arrow"><ArrowRight /></el-icon>
-            </button>
-            <div class="account-card-actions">
-              <el-button text type="primary" @click="activateAccount(account.id)">查看数据<el-icon class="el-icon--right"><ArrowRight /></el-icon></el-button>
-              <div class="account-secondary-actions">
-                <el-button text :icon="EditPen" @click="editAccount(account)">账号资料</el-button>
-                <el-tooltip content="刷新账号" placement="top"><el-button text circle :icon="Refresh" :aria-label="'刷新 ' + account.name" :disabled="refreshing" @click="refreshData(account.id)" /></el-tooltip>
-                <el-tooltip content="删除账号" placement="top"><el-button text circle class="delete-account-button" :icon="Delete" :aria-label="'删除 ' + account.name" @click="deleteAccount(account)" /></el-tooltip>
-              </div>
-            </div>
-          </el-card>
-        </TransitionGroup>
-        <el-empty v-else description="添加 AnyRouter 账号以开始监控">
-          <el-button type="primary" :icon="Plus" @click="openSettings()">添加账号</el-button>
-        </el-empty>
-      </template>
-
-      <template v-else-if="activeView === 'overview'">
-        <section v-if="!accounts.length && !loadingSummary" class="welcome-card">
-          <div class="welcome-icon"><el-icon><Connection /></el-icon></div>
-          <div class="welcome-copy"><h2>连接你的 AnyRouter 账号</h2><p>添加个人访问令牌后会自动读取账户资料与签到记录。</p></div>
-          <el-button type="primary" @click="openSettings">配置账号<el-icon class="el-icon--right"><ArrowRight /></el-icon></el-button>
-        </section>
-
-        <template v-if="summary && accounts.length">
-          <section v-if="activeAccountId" class="identity-row">
-            <div class="identity-avatar"><el-icon><UserFilled /></el-icon></div>
-            <div class="identity-copy"><h2>{{ summary.user.username || `账号 ${summary.user.id}` }}</h2><p>ID {{ summary.user.id }}<span v-if="summary.user.group"> · {{ summary.user.group }}</span></p></div>
-            <el-tag round effect="light" type="success"><span class="tag-dot"></span>{{ summary.authSource === 'personal' ? '个人令牌' : '会话认证' }}</el-tag>
-            <span class="identity-spacer"></span>
-            <div class="identity-detail"><span>额度换算</span><strong>{{ summary.user.quotaPerUnit ? `1 / ${number(summary.user.quotaPerUnit)}` : '未获取' }}</strong></div>
-          </section>
-
-          <section v-if="!activeAccountId" class="identity-row">
-            <div class="identity-avatar"><el-icon><UserFilled /></el-icon></div>
-            <div class="identity-copy"><h2>全部账号</h2><p>已添加 {{ summary.accountCount }} 个账号 · 本次读取 {{ summary.loadedAccountCount }} 个</p></div>
-            <el-tag v-if="summary.partial" type="warning" effect="light">部分数据</el-tag>
-          </section>
-
-          <section class="metric-grid">
-            <article class="metric-card balance-card">
-              <div class="metric-heading"><span>账户余额</span><span class="metric-icon mint"><el-icon><Wallet /></el-icon></span></div>
-              <strong class="metric-value">{{ currency(summary.user.quota) }}</strong>
-              <span class="metric-note">可用额度</span>
-              <div class="metric-decoration"></div>
-            </article>
-            <article class="metric-card">
-              <div class="metric-heading"><span>累计消耗</span><span class="metric-icon lavender"><el-icon><Coin /></el-icon></span></div>
-              <strong class="metric-value">{{ currency(summary.user.usedQuota) }}</strong>
-              <span class="metric-note">账户历史用量</span>
-            </article>
-            <article class="metric-card">
-              <div class="metric-heading"><span>API 请求</span><span class="metric-icon amber"><el-icon><DataLine /></el-icon></span></div>
-              <strong class="metric-value">{{ number(summary.user.requestCount) }}</strong>
-              <span class="metric-note">累计请求次数</span>
-            </article>
-            <article class="metric-card">
-              <div class="metric-heading"><span>本月签到</span><span class="metric-icon blue"><el-icon><Calendar /></el-icon></span></div>
-              <strong class="metric-value">{{ summary.checkin?.checkinCount ?? '—' }}<small v-if="summary.checkin?.checkinCount !== null && summary.checkin?.checkinCount !== undefined"> 次</small></strong>
-              <span class="metric-note">{{ checkinTodayLabel }}</span>
-            </article>
-          </section>
-
-          <section class="content-grid">
-            <el-card class="content-card quick-card" shadow="never">
-              <template #header><div class="card-heading"><div><h3>账户摘要</h3><p>来自 AnyRouter 个人资料接口</p></div><el-icon class="heading-icon"><User /></el-icon></div></template>
-              <div class="summary-line"><span>可用额度</span><strong>{{ currency(summary.user.quota) }}</strong></div>
-              <div class="summary-line"><span>历史消耗</span><strong>{{ currency(summary.user.usedQuota) }}</strong></div>
-              <div class="summary-line"><span>{{ activeAccountId ? '用户套餐' : '已读取账号' }}</span><strong>{{ activeAccountId ? summary.user.group || '—' : summary.loadedAccountCount + ' / ' + summary.accountCount }}</strong></div>
-              <div class="summary-line"><span>今日签到</span><el-tag size="small" :type="summary.checkin?.checkedInToday ? 'success' : 'info'">{{ checkinTodayLabel }}</el-tag></div>
-              <el-button text type="primary" class="card-link" @click="selectView('requests')">查看请求记录<el-icon><ArrowRight /></el-icon></el-button>
-            </el-card>
-
-            <el-card class="content-card checkin-card" shadow="never">
-              <template #header><div class="card-heading"><div><h3>近期签到</h3><p>{{ summary.checkin?.month || currentMonth }} 的奖励记录</p></div><el-icon class="heading-icon"><Calendar /></el-icon></div></template>
-              <div v-if="summary.checkin?.records?.length" class="checkin-list">
-                <div v-for="record in summary.checkin.records.slice(0, 5)" :key="(record.accountId || activeAccountId) + record.date" class="checkin-row">
-                  <span class="checkin-date"><span class="checkin-check"><el-icon><Check /></el-icon></span><span v-if="!activeAccountId">{{ record.accountName }}</span>{{ record.date }}</span>
-                  <strong>{{ currency(record.reward) }}</strong>
-                </div>
-              </div>
-              <el-empty v-else :description="summary.checkin?.available ? '本月暂无签到记录' : '暂时无法读取签到信息'" :image-size="58" />
-              <el-button text type="primary" class="card-link" @click="selectView('checkins')">查看全部签到<el-icon><ArrowRight /></el-icon></el-button>
-            </el-card>
-          </section>
-          <p class="source-note">{{ activeAccountId ? '当前账号数据由站点接口直接读取。' : '汇总按各账号站点的额度比例换算，请求记录和签到记录包含账号名称。' }}</p>
-        </template>
-        <div v-if="loadingSummary && !summary" class="metric-grid skeleton-grid" role="status" aria-label="正在读取账号数据"><el-skeleton v-for="item in 4" :key="item" :rows="2" animated /></div>
-      </template>
-
-      <template v-else-if="activeView === 'requests'">
-        <section class="filter-bar">
-          <div class="filter-copy"><h2>额度消耗</h2></div>
-          <div class="filters">
-            <el-button text @click="loadAllLogs">近 365 天</el-button>
-            <el-date-picker v-model="dateRange" type="daterange" value-format="YYYY-MM-DD" range-separator="至" start-placeholder="开始日期" end-placeholder="结束日期" :clearable="false" />
-            <el-button :icon="Search" :loading="loadingLogs || loadingUsage || loadingSummary" @click="loadRequests()">查询</el-button>
+      <main class="workspace-main">
+        <header class="page-banner">
+          <div class="page-banner-copy">
+            <h1>{{ pageTitle }}</h1>
+            <p>{{ pageDescription }}</p>
           </div>
-        </section>
-        <RequestUsage :statistics="usageStatistics" :loading="loadingUsage || loadingSummary" :error="usageError" :selected-date="selectedUsageDate" @update:selected-date="changeUsageDate" @view-day="viewUsageDay" @select-account="switchAccount" />
-        <el-card class="table-card" shadow="never">
-          <div class="table-topline"><h2>请求明细</h2><span>{{ logIssues.length ? '已读取账号共' : '共' }} <strong>{{ logTotal.toLocaleString() }}</strong> 条记录</span></div>
-          <el-table :data="logs" v-loading="loadingLogs" stripe class="logs-table" empty-text="选择时间范围后查询请求记录">
-            <el-table-column v-if="!activeAccountId" prop="accountName" label="账号" min-width="130" show-overflow-tooltip />
-            <el-table-column prop="createdAt" label="时间" min-width="170"><template #default="scope">{{ formatTime(scope.row.createdAt) }}</template></el-table-column>
-            <el-table-column prop="model" label="模型" min-width="190" show-overflow-tooltip />
-            <el-table-column prop="quota" label="消耗" width="150" align="right"><template #default="scope">{{ currency(scope.row.quota) }}</template></el-table-column>
-            <el-table-column prop="promptTokens" label="输入 Token" width="130" align="right"><template #default="scope">{{ number(scope.row.promptTokens) }}</template></el-table-column>
-            <el-table-column prop="completionTokens" label="输出 Token" width="130" align="right"><template #default="scope">{{ number(scope.row.completionTokens) }}</template></el-table-column>
-          </el-table>
-          <div class="pagination-row"><span>每页 {{ logPageSize }} 条</span><el-pagination v-model:current-page="logPage" :page-size="logPageSize" :total="logTotal" layout="prev, pager, next" @current-change="loadLogs" /></div>
-        </el-card>
-      </template>
+          <div class="page-banner-meta">
+            <span v-if="activeView !== 'updates' && summary?.fetchedAt" class="sync-badge">
+              <span class="status-dot" :class="{ connected: !summary.stale && !summary.partial }"></span>
+              <span>{{ summary.stale ? '上次更新' : '已同步' }} · {{ formatTime(summary.fetchedAt) }}</span>
+            </span>
+            <el-button v-if="activeView === 'accounts'" type="primary" :icon="Plus" @click="openSettings()">添加账号</el-button>
+          </div>
+        </header>
 
-      <template v-else-if="activeView === 'updates'"><UpdateManager :api="api" /></template>
-      <template v-else>
-        <section class="checkin-stats">
-          <div><span><el-icon><CircleCheck /></el-icon>今日完成</span><strong>{{ checkinTodayLabel }}</strong></div>
-          <div><span><el-icon><Calendar /></el-icon>所选月份签到</span><strong>{{ summary?.checkin?.checkinCount ?? '—' }} <small>次</small></strong></div>
-          <div><span><el-icon><Coin /></el-icon>所选月份奖励</span><strong class="reward-total">{{ currency(summary?.checkin?.totalQuota) }}</strong></div>
-        </section>
-        <section class="filter-bar"><div class="filter-copy"><h2>今日签到</h2></div><span class="section-meta"><el-icon><Clock /></el-icon>北京时间</span></section>
-        <TransitionGroup name="card-list" tag="div" class="checkin-account-grid">
-          <AccountCheckin v-for="(account, index) in visibleAccounts" :key="account.id" :account="account" :style="{ '--card-delay': Math.min(index, 6) * 45 + 'ms' }" :busy="signingAccounts.includes(account.id)" @configure="openCheckinSettings" @run="runCheckin" />
-        </TransitionGroup>
-        <el-empty v-if="!visibleAccounts.length" description="添加账号后即可设置签到计划"><el-button type="primary" :icon="Plus" @click="openSettings">添加账号</el-button></el-empty>
-        <el-card class="table-card checkin-history" shadow="never">
-          <div class="table-topline"><h2>签到明细</h2><el-date-picker v-model="checkinMonth" type="month" value-format="YYYY-MM" placeholder="选择月份" :clearable="false" @change="loadSummary()" /></div>
-          <el-table :data="summary?.checkin?.records || []" v-loading="loadingSummary" stripe empty-text="当前月份暂无签到记录">
-            <el-table-column v-if="!activeAccountId" prop="accountName" label="账号" min-width="140" />
-            <el-table-column prop="date" label="签到日期" min-width="180" />
-            <el-table-column prop="reward" label="奖励额度" min-width="130" align="right"><template #default="scope"><span class="reward-amount">+{{ currency(scope.row.reward) }}</span></template></el-table-column>
-            <el-table-column label="签到前后额度" min-width="240"><template #default="scope"><span v-if="scope.row.balanceBefore != null && scope.row.balanceAfter != null">{{ currency(scope.row.balanceBefore) }} → {{ currency(scope.row.balanceAfter) }}</span><span v-else>未记录</span></template></el-table-column>
-            <el-table-column label="状态" width="130" align="right"><template #default><el-tag type="success" size="small">已记录</el-tag></template></el-table-column>
-          </el-table>
-          <p v-if="summary?.checkin && !summary.checkin.available" class="table-error">{{ summary.checkin.error }}</p>
-        </el-card>
-      </template>
-      </div>
-      </Transition>
-    </main>
+        <div v-if="pageError && activeView !== 'updates'" class="page-alert">
+          <el-icon><WarningFilled /></el-icon>
+          <span>{{ pageError }}</span>
+          <el-button text type="primary" @click="currentAccount ? editAccount(currentAccount) : selectView('accounts')">检查凭据</el-button>
+        </div>
 
-    <el-dialog v-model="settingsVisible" :title="settingsDraft.id ? '账号资料' : '添加账号'" class="account-settings-dialog" width="min(580px, calc(100vw - 32px))" align-center :close-on-click-modal="!savingSettings" :close-on-press-escape="!savingSettings" :show-close="!savingSettings" destroy-on-close>
-      <div class="settings-intro"><span class="settings-icon"><el-icon><Lock /></el-icon></span><div><strong>填写用户 ID 和个人访问令牌</strong><p>保存后自动读取数据，凭据加密保存在服务端。</p></div></div>
-      <el-form label-position="top" class="settings-form" @submit.prevent="saveSettings">
-        <el-form-item label="账号名称"><el-input v-model="settingsDraft.name" placeholder="例如主账号、备用号" /></el-form-item>
-        <el-form-item label="站点地址" required><el-input v-model="settingsDraft.origin" placeholder="https://anyrouter.top" /><div v-if="editingAccount && !editingSameOrigin" class="field-hint">更换站点后请填写新站点的用户 ID 和个人令牌。</div></el-form-item>
-        <el-form-item label="用户 ID" required><el-input v-model="settingsDraft.userId" inputmode="numeric" placeholder="填写该站点账号的数字用户 ID" /></el-form-item>
-        <el-form-item label="个人访问令牌" :required="!editingAccount?.hasRefreshCookie">
-          <el-input v-model="settingsDraft.personalToken" type="password" show-password autocomplete="off" :placeholder="hasSavedToken ? '已保存，留空保留原令牌' : '粘贴该账号的个人访问令牌'" />
-          <div class="field-hint">使用站点个人设置中的访问令牌，并开启个人资料、签到和请求记录的查看权限。</div>
-          <div v-if="editingAccount?.hasRefreshCookie" class="field-hint">该账号已保存会话刷新凭据，可继续由服务端刷新短期令牌。</div>
-        </el-form-item>
-        <el-collapse class="cookie-fields">
-          <el-collapse-item title="验证 Cookie（可选）" name="cookies">
-            <p class="field-hint cookie-explanation">服务端遇到当前支持的验证页时会自动更新 acw_sc__v2 并重试。已有字段可在这里填写，每项只填写值，留空保留已保存值。</p>
-            <el-form-item v-for="name in cookieNames" :key="name" :label="name">
-              <el-input v-model="settingsDraft.verificationCookies[name]" type="password" show-password autocomplete="off" :placeholder="editingSameOrigin && editingAccount?.verificationCookies?.[name] ? '已保存，留空保留' : '可留空，由服务端处理站点验证'" />
-            </el-form-item>
-            <el-checkbox v-if="editingAccount?.hasCookies" v-model="settingsDraft.clearVerificationCookies">保存时清除旧验证 Cookie，并重新获取</el-checkbox>
-            <p v-if="editingAccount?.cookiesUpdatedAt" class="field-hint">Cookie 更新于 {{ formatTime(editingAccount.cookiesUpdatedAt) }}</p>
-          </el-collapse-item>
-        </el-collapse>
-      </el-form>
-      <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
-      <template #footer><el-button :disabled="savingSettings" @click="settingsVisible = false">取消</el-button><el-button type="primary" :loading="savingSettings" @click="saveSettings">保存并读取</el-button></template>
-    </el-dialog>
-    <CheckinSettings v-model="checkinSettingsVisible" :account="checkinSettingsAccount" :saving="savingCheckinSettings" :error="checkinSettingsError" @save="saveCheckinSettings" />
-  </div>
+        <div v-if="shownIssues.length && activeView !== 'updates'" class="account-issues" role="status">
+          <strong>{{ activeAccountId ? '该账号数据读取未完成' : '部分账号读取未完成，汇总仅包含本次成功读取的数据' }}</strong>
+          <div v-for="issue in shownIssues" :key="issue.accountId" class="account-issue">
+            <span>
+              {{ issue.accountName }} · {{ issue.error }}
+              <small v-if="issue.diagnostic">上游 HTTP {{ issue.diagnostic.upstreamStatus }} · {{ issue.diagnostic.endpoint }} · 检测于 {{ formatTime(issue.diagnostic.observedAt) }}</small>
+            </span>
+            <div class="account-issue-actions">
+              <el-button v-if="issue.diagnostic?.kind !== 'rate-limit'" text type="primary" @click="editAccount(accounts.find(account => account.id === issue.accountId))">补充凭据</el-button>
+              <el-button v-if="issue.diagnostic?.kind === 'captcha'" tag="a" :href="accounts.find(account => account.id === issue.accountId)?.origin" target="_blank" rel="noopener noreferrer" text type="primary">打开站点手动验证</el-button>
+            </div>
+          </div>
+        </div>
+
+        <Transition name="page" mode="out-in">
+          <div :key="activeView" class="view-content">
+            <!-- PAGE 2: OVERVIEW — BENTO COMMAND BOARD -->
+            <template v-if="activeView === 'overview'">
+              <section v-if="!accounts.length && !loadingSummary" class="welcome-hero">
+                <div class="welcome-hero-left">
+                  <div class="welcome-hero-icon"><el-icon><Connection /></el-icon></div>
+                  <div>
+                    <h2>连接你的第一个 AnyRouter 账号</h2>
+                    <p>配置站点地址、用户 ID 和个人访问令牌后，系统会自动汇总可用额度、请求热力图与每日签到奖励。</p>
+                  </div>
+                </div>
+                <el-button type="primary" size="large" @click="openSettings">配置账号<el-icon class="el-icon--right"><ArrowRight /></el-icon></el-button>
+              </section>
+
+              <template v-if="summary && accounts.length">
+                <section class="bento-top">
+                  <article class="hero-balance-panel">
+                    <div class="hero-balance-top">
+                      <span class="hero-scope-chip">
+                        <el-icon><UserFilled /></el-icon>
+                        <template v-if="activeAccountId">
+                          {{ summary.user.username || `账号 ${summary.user.id}` }}
+                          <small>ID {{ summary.user.id }}<template v-if="summary.user.group"> · {{ summary.user.group }}</template></small>
+                        </template>
+                        <template v-else>
+                          全部账号汇总
+                          <small>{{ summary.loadedAccountCount }} / {{ summary.accountCount }} 已读取</small>
+                        </template>
+                      </span>
+
+                      <span v-if="activeAccountId" class="hero-auth-badge">
+                        {{ summary.authSource === 'personal' ? '个人令牌' : '会话认证' }}
+                      </span>
+                      <span v-else-if="summary.partial" class="hero-auth-badge is-warn">部分数据</span>
+                      <span v-else class="hero-auth-badge">全部在线</span>
+                    </div>
+
+                    <div class="hero-balance-figure">
+                      <span>当前可用总额度</span>
+                      <strong>{{ currency(summary.user.quota) }}</strong>
+                    </div>
+
+                    <div class="hero-telemetry-strip">
+                      <div class="hero-stat-item">
+                        <span>历史累计消耗</span>
+                        <strong>{{ currency(summary.user.usedQuota) }}</strong>
+                      </div>
+                      <div class="hero-stat-item">
+                        <span>累计 API 请求</span>
+                        <strong>{{ number(summary.user.requestCount) }}</strong>
+                      </div>
+                      <div class="hero-stat-item">
+                        <span>今日签到状态</span>
+                        <strong>{{ checkinTodayLabel }}</strong>
+                      </div>
+                    </div>
+                  </article>
+
+                  <div class="bento-side-stack">
+                    <article class="bento-tile">
+                      <div class="bento-tile-head">
+                        <span class="bento-tile-label">
+                          <span class="bento-icon-badge emerald"><el-icon><Calendar /></el-icon></span>
+                          本月签到完成度
+                        </span>
+                        <el-tag size="small" :type="summary.checkin?.checkedInToday ? 'success' : 'info'" effect="light" round>{{ checkinTodayLabel }}</el-tag>
+                      </div>
+                      <div class="bento-big-row">
+                        <strong>{{ summary.checkin?.checkinCount ?? '—' }}<small v-if="summary.checkin?.checkinCount != null">次签到</small></strong>
+                        <span class="reward-amount" v-if="summary.checkin?.totalQuota != null">+{{ currency(summary.checkin.totalQuota) }}</span>
+                      </div>
+                      <div class="progress-track">
+                        <div class="progress-fill emerald" :style="{ width: checkinProgressPercent + '%' }"></div>
+                      </div>
+                      <div class="bento-foot">
+                        <span>{{ summary.checkin?.month || currentMonth }} 奖励统计</span>
+                        <button type="button" class="text-link-btn" @click="selectView('checkins')">进入签到台<el-icon><ArrowRight /></el-icon></button>
+                      </div>
+                    </article>
+
+                    <article class="bento-tile">
+                      <div class="bento-tile-head">
+                        <span class="bento-tile-label">
+                          <span class="bento-icon-badge cobalt"><el-icon><DataLine /></el-icon></span>
+                          {{ activeAccountId ? '额度换算与连接' : '账号接入健康度' }}
+                        </span>
+                        <el-tag size="small" type="primary" effect="light" round>{{ siteHost || '多站点' }}</el-tag>
+                      </div>
+                      <div class="bento-big-row">
+                        <strong v-if="activeAccountId">{{ summary.user.quotaPerUnit ? `1 : ${number(summary.user.quotaPerUnit)}` : '未获取' }}</strong>
+                        <strong v-else>{{ summary.loadedAccountCount }}<small>/ {{ summary.accountCount }} 个在线</small></strong>
+                      </div>
+                      <div class="progress-track">
+                        <div class="progress-fill" :style="{ width: activeAccountId ? '100%' : accountHealthPercent + '%' }"></div>
+                      </div>
+                      <div class="bento-foot">
+                        <span>{{ activeAccountId ? '站点实时直连读取' : '支持多站点独立换算比例' }}</span>
+                        <button type="button" class="text-link-btn" @click="selectView('requests')">查看消耗热力图<el-icon><ArrowRight /></el-icon></button>
+                      </div>
+                    </article>
+                  </div>
+                </section>
+
+                <section class="bento-bottom">
+                  <article class="panel-card">
+                    <div class="panel-card-head">
+                      <div>
+                        <h3>{{ activeAccountId ? '账户详情规格' : '各账号可用额度分布' }}</h3>
+                        <p>{{ activeAccountId ? '来自 AnyRouter 个人资料接口的实时快照' : '点击任意账号可直接切换至单账号视图' }}</p>
+                      </div>
+                      <button type="button" class="text-link-btn" @click="selectView(activeAccountId ? 'requests' : 'accounts')">
+                        {{ activeAccountId ? '请求记录' : '全部账号' }}<el-icon><ArrowRight /></el-icon>
+                      </button>
+                    </div>
+
+                    <div v-if="!activeAccountId" class="share-list">
+                      <button
+                        v-for="item in accountShareRows"
+                        :key="item.id"
+                        type="button"
+                        class="share-row"
+                        @click="activateAccount(item.id)"
+                      >
+                        <div class="share-row-top">
+                          <span class="share-row-name">
+                            <span class="status-dot" :class="{ connected: !item.lastSyncError && item.summary }"></span>
+                            <span>{{ item.name }}</span>
+                          </span>
+                          <span class="share-row-value">{{ currency(item.quota) }}</span>
+                        </div>
+                        <div class="progress-track">
+                          <div class="progress-fill" :style="{ width: item.percent + '%' }"></div>
+                        </div>
+                        <div class="share-row-meta">
+                          <span>累计消耗 {{ currency(item.usedQuota) }} · {{ number(item.requestCount) }} 次请求</span>
+                          <span>占比 {{ item.percent }}%</span>
+                        </div>
+                      </button>
+                    </div>
+
+                    <div v-else class="spec-list">
+                      <div class="spec-row"><span>可用额度</span><strong>{{ currency(summary.user.quota) }}</strong></div>
+                      <div class="spec-row"><span>历史累计消耗</span><strong>{{ currency(summary.user.usedQuota) }}</strong></div>
+                      <div class="spec-row"><span>用户套餐分组</span><strong>{{ summary.user.group || '—' }}</strong></div>
+                      <div class="spec-row"><span>额度换算比例</span><strong>{{ summary.user.quotaPerUnit ? `1 / ${number(summary.user.quotaPerUnit)}` : '未获取' }}</strong></div>
+                      <div class="spec-row"><span>认证方式</span><strong>{{ summary.authSource === 'personal' ? '个人访问令牌' : '会话认证' }}</strong></div>
+                      <div class="spec-row"><span>今日签到</span><el-tag size="small" :type="summary.checkin?.checkedInToday ? 'success' : 'info'" effect="light">{{ checkinTodayLabel }}</el-tag></div>
+                    </div>
+                  </article>
+
+                  <article class="panel-card">
+                    <div class="panel-card-head">
+                      <div>
+                        <h3>近期签到动态</h3>
+                        <p>{{ summary.checkin?.month || currentMonth }} 奖励入账记录</p>
+                      </div>
+                      <button type="button" class="text-link-btn" @click="selectView('checkins')">全部记录<el-icon><ArrowRight /></el-icon></button>
+                    </div>
+
+                    <div v-if="summary.checkin?.records?.length" class="feed-list">
+                      <div v-for="record in summary.checkin.records.slice(0, 6)" :key="(record.accountId || activeAccountId) + record.date" class="feed-item">
+                        <div class="feed-item-left">
+                          <span class="feed-dot"><el-icon><Check /></el-icon></span>
+                          <div class="feed-item-meta">
+                            <strong>{{ !activeAccountId ? record.accountName : '每日签到奖励' }}</strong>
+                            <span>{{ record.date }}</span>
+                          </div>
+                        </div>
+                        <span class="feed-reward">+{{ currency(record.reward) }}</span>
+                      </div>
+                    </div>
+                    <el-empty v-else :description="summary.checkin?.available ? '本月暂无签到记录' : '暂时无法读取签到信息'" :image-size="64" />
+                  </article>
+                </section>
+
+                <p class="source-note">{{ activeAccountId ? '当前账号数据由上游站点接口直接读取。' : '汇总已按各账号站点额度换算比例统一折算，点击任意账号可下钻查看明细。' }}</p>
+              </template>
+
+              <div v-if="loadingSummary && !summary" class="skeleton-bento" role="status" aria-label="正在读取账号数据">
+                <el-skeleton :rows="5" animated />
+                <el-skeleton :rows="5" animated />
+              </div>
+            </template>
+
+            <!-- PAGE 3: ACCOUNTS MONITOR — PORTFOLIO KPI + RICH SPLIT CARDS -->
+            <template v-else-if="activeView === 'accounts'">
+              <template v-if="accounts.length">
+                <section class="portfolio-kpi-bar">
+                  <div class="portfolio-kpi">
+                    <span>接入账号总数</span>
+                    <strong>{{ visibleAccounts.length }}</strong>
+                  </div>
+                  <div class="portfolio-kpi is-emerald">
+                    <span>在线已连接</span>
+                    <strong>{{ connectedAccountCount }} / {{ visibleAccounts.length }}</strong>
+                  </div>
+                  <div class="portfolio-kpi is-accent">
+                    <span>汇总可用额度</span>
+                    <strong>{{ currency(portfolioTotalQuota) }}</strong>
+                  </div>
+                  <div class="portfolio-kpi">
+                    <span>已开启自动签到</span>
+                    <strong>{{ scheduledAccountCount }} / {{ visibleAccounts.length }}</strong>
+                  </div>
+                </section>
+
+                <TransitionGroup name="card-list" tag="section" class="account-grid">
+                  <article
+                    v-for="(account, index) in visibleAccounts"
+                    :key="account.id"
+                    class="account-card"
+                    :class="{ 'account-card-active': account.id === activeAccountId }"
+                    :style="{ '--card-delay': Math.min(index, 6) * 40 + 'ms' }"
+                  >
+                    <div class="account-card-head">
+                      <div class="account-identity">
+                        <span class="account-monogram">{{ account.name.slice(0, 1).toUpperCase() }}</span>
+                        <div>
+                          <h3>{{ account.name }}</h3>
+                          <p>ID {{ account.userId || '—' }} · {{ hostOf(account.origin) }}</p>
+                        </div>
+                      </div>
+                      <el-tag v-if="account.lastSyncError" size="small" type="warning" effect="light" round>需检查</el-tag>
+                      <el-tag v-else-if="account.summary" size="small" type="success" effect="light" round>已连接</el-tag>
+                      <el-tag v-else size="small" effect="plain" round>待读取</el-tag>
+                    </div>
+
+                    <div class="account-split-body">
+                      <div class="account-balance-col" :class="{ 'account-balance-empty': !account.summary }">
+                        <span>可用额度</span>
+                        <strong>{{ currency(account.summary?.user?.quota) }}</strong>
+                      </div>
+                      <div class="account-mini-stats">
+                        <div class="account-mini-row"><span>累计消耗</span><strong>{{ currency(account.summary?.user?.usedQuota) }}</strong></div>
+                        <div class="account-mini-row"><span>API 请求</span><strong>{{ number(account.summary?.user?.requestCount) }}</strong></div>
+                        <div class="account-mini-row"><span>本月签到</span><strong>{{ account.summary?.checkin?.checkinCount ?? '—' }}</strong></div>
+                      </div>
+                    </div>
+
+                    <div v-if="account.summary?.fetchedAt" class="account-meta-line">
+                      <span>{{ account.lastSyncError ? '上次成功读取' : '最近同步' }} {{ formatTime(account.summary.fetchedAt) }}</span>
+                      <span>{{ account.hasPersonalToken ? '个人令牌' : '会话凭据' }}</span>
+                    </div>
+
+                    <p v-if="account.lastSyncError" class="account-sync-error">{{ account.lastSyncError }}</p>
+                    <el-button
+                      v-if="account.lastSyncDiagnostic?.kind === 'captcha'"
+                      tag="a"
+                      :href="account.origin"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      text
+                      type="primary"
+                      style="align-self: flex-start; margin-top: 6px"
+                    >打开站点手动验证</el-button>
+
+                    <button type="button" class="account-schedule-btn" :aria-label="account.name + ' 签到设置'" @click="openCheckinSettings(account)">
+                      <span class="schedule-btn-icon"><el-icon><Clock /></el-icon></span>
+                      <div>
+                        <strong>{{ account.checkinSchedule?.enabled ? '每日 ' + account.checkinSchedule.time + ' 自动签到' : '定时签到未开启' }}</strong>
+                        <small>{{ account.todayCheckin?.status === 'confirmed' ? '今日已签到 · 点击调整计划' : '点击配置北京时间签到计划' }}</small>
+                      </div>
+                      <el-icon class="schedule-btn-arrow"><ArrowRight /></el-icon>
+                    </button>
+
+                    <div class="account-card-foot">
+                      <el-button text type="primary" @click="activateAccount(account.id)">进入账号总览<el-icon class="el-icon--right"><ArrowRight /></el-icon></el-button>
+                      <div class="account-foot-tools">
+                        <el-button text :icon="EditPen" @click="editAccount(account)">资料</el-button>
+                        <el-tooltip content="刷新账号" placement="top">
+                          <el-button text circle :icon="Refresh" :aria-label="'刷新 ' + account.name" :disabled="refreshing" @click="refreshData(account.id)" />
+                        </el-tooltip>
+                        <el-tooltip content="删除账号" placement="top">
+                          <el-button text circle class="delete-account-button" :icon="Delete" :aria-label="'删除 ' + account.name" @click="deleteAccount(account)" />
+                        </el-tooltip>
+                      </div>
+                    </div>
+                  </article>
+                </TransitionGroup>
+              </template>
+
+              <el-empty v-else description="添加 AnyRouter 账号以开始监控">
+                <el-button type="primary" :icon="Plus" @click="openSettings()">添加账号</el-button>
+              </el-empty>
+            </template>
+
+            <!-- PAGE 4: REQUEST LOGS — HEATMAP-FIRST WORKSPACE -->
+            <template v-else-if="activeView === 'requests'">
+              <section class="requests-toolbar">
+                <div class="range-presets" aria-label="快捷时间范围">
+                  <button
+                    v-for="preset in rangePresets"
+                    :key="preset.days"
+                    type="button"
+                    class="preset-pill"
+                    :class="{ 'is-active': activePresetDays === preset.days }"
+                    @click="applyRangePreset(preset.days)"
+                  >
+                    {{ preset.label }}
+                  </button>
+                </div>
+                <div class="requests-date-controls">
+                  <el-date-picker
+                    v-model="dateRange"
+                    type="daterange"
+                    value-format="YYYY-MM-DD"
+                    range-separator="至"
+                    start-placeholder="开始日期"
+                    end-placeholder="结束日期"
+                    :clearable="false"
+                  />
+                  <el-button type="primary" :icon="Search" :loading="loadingLogs || loadingUsage || loadingSummary" @click="loadRequests()">查询</el-button>
+                </div>
+              </section>
+
+              <RequestUsage
+                :statistics="usageStatistics"
+                :loading="loadingUsage || loadingSummary"
+                :error="usageError"
+                :selected-date="selectedUsageDate"
+                @update:selected-date="changeUsageDate"
+                @view-day="viewUsageDay"
+                @select-account="switchAccount"
+              />
+
+              <el-card class="table-card" shadow="never">
+                <div class="table-topline">
+                  <h2>请求明细</h2>
+                  <span>{{ logIssues.length ? '已读取账号共' : '共' }} <strong>{{ logTotal.toLocaleString() }}</strong> 条记录</span>
+                </div>
+                <el-table :data="logs" v-loading="loadingLogs" stripe class="logs-table" empty-text="选择时间范围后查询请求记录">
+                  <el-table-column v-if="!activeAccountId" prop="accountName" label="账号" min-width="130" show-overflow-tooltip />
+                  <el-table-column prop="createdAt" label="时间" min-width="170"><template #default="scope">{{ formatTime(scope.row.createdAt) }}</template></el-table-column>
+                  <el-table-column prop="model" label="模型" min-width="200" show-overflow-tooltip>
+                    <template #default="scope"><span class="model-code">{{ scope.row.model || '—' }}</span></template>
+                  </el-table-column>
+                  <el-table-column prop="quota" label="消耗" width="150" align="right"><template #default="scope"><strong>{{ currency(scope.row.quota) }}</strong></template></el-table-column>
+                  <el-table-column prop="promptTokens" label="输入 Token" width="130" align="right"><template #default="scope">{{ number(scope.row.promptTokens) }}</template></el-table-column>
+                  <el-table-column prop="completionTokens" label="输出 Token" width="130" align="right"><template #default="scope">{{ number(scope.row.completionTokens) }}</template></el-table-column>
+                </el-table>
+                <div class="pagination-row">
+                  <span>每页 {{ logPageSize }} 条</span>
+                  <el-pagination v-model:current-page="logPage" :page-size="logPageSize" :total="logTotal" layout="prev, pager, next" @current-change="loadLogs" />
+                </div>
+              </el-card>
+            </template>
+
+            <!-- PAGE 6: SYSTEM UPDATES -->
+            <template v-else-if="activeView === 'updates'">
+              <UpdateManager :api="api" />
+            </template>
+
+            <!-- PAGE 5: CHECK-INS — COMMAND DECK + LEDGER -->
+            <template v-else>
+              <section class="checkin-hero-bar">
+                <div class="checkin-progress-panel">
+                  <div class="checkin-progress-top">
+                    <div>
+                      <span><el-icon><CircleCheck /></el-icon>今日签到完成进度 · 北京时间</span>
+                      <strong style="display: block; margin-top: 8px">{{ checkinTodayLabel }}</strong>
+                    </div>
+                    <strong>{{ checkinProgressPercent }}%</strong>
+                  </div>
+                  <div class="checkin-progress-track">
+                    <div class="checkin-progress-fill" :style="{ width: checkinProgressPercent + '%' }"></div>
+                  </div>
+                </div>
+
+                <div class="checkin-month-kpis">
+                  <div class="checkin-kpi-box">
+                    <span><el-icon><Calendar /></el-icon>所选月份签到</span>
+                    <strong>{{ summary?.checkin?.checkinCount ?? '—' }} <small>次</small></strong>
+                  </div>
+                  <div class="checkin-kpi-box">
+                    <span><el-icon><Coin /></el-icon>所选月份奖励</span>
+                    <strong class="reward-total">{{ currency(summary?.checkin?.totalQuota) }}</strong>
+                  </div>
+                </div>
+              </section>
+
+              <section class="checkin-cards-section">
+                <TransitionGroup v-if="visibleAccounts.length" name="card-list" tag="div" class="checkin-account-grid">
+                  <AccountCheckin
+                    v-for="(account, index) in visibleAccounts"
+                    :key="account.id"
+                    :account="account"
+                    :style="{ '--card-delay': Math.min(index, 6) * 40 + 'ms' }"
+                    :busy="signingAccounts.includes(account.id)"
+                    @configure="openCheckinSettings"
+                    @run="runCheckin"
+                  />
+                </TransitionGroup>
+                <el-empty v-else description="添加账号后即可设置签到计划">
+                  <el-button type="primary" :icon="Plus" @click="openSettings">添加账号</el-button>
+                </el-empty>
+              </section>
+
+              <el-card class="table-card checkin-history" shadow="never">
+                <div class="table-topline">
+                  <div class="checkin-table-title">
+                    <h2>月度签到明细</h2>
+                    <span>共 <strong>{{ checkinRecords.length }}</strong> 条记录</span>
+                  </div>
+                  <el-date-picker v-model="checkinMonth" type="month" value-format="YYYY-MM" placeholder="选择月份" :clearable="false" @change="changeCheckinMonth" />
+                </div>
+                <el-table :data="pagedCheckinRecords" v-loading="loadingSummary" stripe empty-text="当前月份暂无签到记录">
+                  <el-table-column v-if="!activeAccountId" prop="accountName" label="账号" min-width="140" show-overflow-tooltip />
+                  <el-table-column prop="date" label="签到日期" min-width="150" />
+                  <el-table-column prop="reward" label="奖励额度" min-width="130" align="right">
+                    <template #default="scope"><span class="reward-amount">+{{ currency(scope.row.reward) }}</span></template>
+                  </el-table-column>
+                  <el-table-column label="签到前后额度" min-width="230">
+                    <template #default="scope">
+                      <span v-if="scope.row.balanceBefore != null && scope.row.balanceAfter != null">{{ currency(scope.row.balanceBefore) }} → {{ currency(scope.row.balanceAfter) }}</span>
+                      <span v-else class="muted-cell">未记录</span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="状态" width="110" align="right">
+                    <template #default><el-tag type="success" size="small" effect="light" round>已记录</el-tag></template>
+                  </el-table-column>
+                </el-table>
+                <div v-if="checkinRecords.length > checkinPageSize" class="pagination-row">
+                  <span>第 {{ checkinPage }} / {{ Math.ceil(checkinRecords.length / checkinPageSize) }} 页 · 每页 {{ checkinPageSize }} 条</span>
+                  <el-pagination v-model:current-page="checkinPage" :page-size="checkinPageSize" :total="checkinRecords.length" layout="prev, pager, next" />
+                </div>
+                <p v-if="summary?.checkin && !summary.checkin.available" class="table-error">{{ summary.checkin.error }}</p>
+              </el-card>
+            </template>
+          </div>
+        </Transition>
+      </main>
+
+      <!-- ACCOUNT SETTINGS DIALOG -->
+      <el-dialog
+        v-model="settingsVisible"
+        :title="settingsDraft.id ? '编辑账号资料' : '添加 AnyRouter 账号'"
+        class="account-settings-dialog"
+        width="min(560px, calc(100vw - 32px))"
+        align-center
+        :close-on-click-modal="!savingSettings"
+        :close-on-press-escape="!savingSettings"
+        :show-close="!savingSettings"
+        destroy-on-close
+      >
+        <div class="settings-intro">
+          <span class="settings-icon"><el-icon><Lock /></el-icon></span>
+          <div>
+            <strong>填写用户 ID 与个人访问令牌</strong>
+            <p>保存后将自动同步账户与签到数据，凭据全程本地加密存储。</p>
+          </div>
+        </div>
+        <el-form label-position="top" class="settings-form" @submit.prevent="saveSettings">
+          <el-form-item label="账号名称"><el-input v-model="settingsDraft.name" placeholder="例如主账号、备用号" /></el-form-item>
+          <el-form-item label="站点地址" required>
+            <el-input v-model="settingsDraft.origin" placeholder="https://anyrouter.top" />
+            <div v-if="editingAccount && !editingSameOrigin" class="field-hint">更换站点后请填写新站点的用户 ID 和个人令牌。</div>
+          </el-form-item>
+          <el-form-item label="用户 ID" required>
+            <el-input v-model="settingsDraft.userId" inputmode="numeric" placeholder="填写该站点账号的数字用户 ID" />
+          </el-form-item>
+          <el-form-item label="个人访问令牌" :required="!editingAccount?.hasRefreshCookie">
+            <el-input v-model="settingsDraft.personalToken" type="password" show-password autocomplete="off" :placeholder="hasSavedToken ? '已保存，留空保留原令牌' : '粘贴该账号的个人访问令牌'" />
+            <div class="field-hint">使用站点个人设置中的访问令牌，并开启个人资料、签到和请求记录的查看权限。</div>
+            <div v-if="editingAccount?.hasRefreshCookie" class="field-hint">该账号已保存会话刷新凭据，可继续由服务端刷新短期令牌。</div>
+          </el-form-item>
+          <el-collapse class="cookie-fields">
+            <el-collapse-item title="验证 Cookie（可选高级配置）" name="cookies">
+              <p class="field-hint cookie-explanation">服务端遇到当前支持的验证页时会自动更新 acw_sc__v2 并重试。已有字段可在这里填写，每项只填写值，留空保留已保存值。</p>
+              <el-form-item v-for="name in cookieNames" :key="name" :label="name">
+                <el-input v-model="settingsDraft.verificationCookies[name]" type="password" show-password autocomplete="off" :placeholder="editingSameOrigin && editingAccount?.verificationCookies?.[name] ? '已保存，留空保留' : '可留空，由服务端处理站点验证'" />
+              </el-form-item>
+              <el-checkbox v-if="editingAccount?.hasCookies" v-model="settingsDraft.clearVerificationCookies">保存时清除旧验证 Cookie，并重新获取</el-checkbox>
+              <p v-if="editingAccount?.cookiesUpdatedAt" class="field-hint">Cookie 更新于 {{ formatTime(editingAccount.cookiesUpdatedAt) }}</p>
+            </el-collapse-item>
+          </el-collapse>
+        </el-form>
+        <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
+        <template #footer>
+          <el-button :disabled="savingSettings" @click="settingsVisible = false">取消</el-button>
+          <el-button type="primary" :loading="savingSettings" @click="saveSettings">保存并读取</el-button>
+        </template>
+      </el-dialog>
+
+      <CheckinSettings v-model="checkinSettingsVisible" :account="checkinSettingsAccount" :saving="savingCheckinSettings" :error="checkinSettingsError" @save="saveCheckinSettings" />
+    </div>
   </el-config-provider>
 </template>
 
 <script setup>
 import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref } from 'vue';
+import BrandIcon from './BrandIcon.vue';
 import AccountCheckin from './AccountCheckin.vue';
 import CheckinSettings from './CheckinSettings.vue';
 import zhCn from 'element-plus/es/locale/lang/zh-cn';
 import ElMessage from 'element-plus/es/components/message/index';
 import ElMessageBox from 'element-plus/es/components/message-box/index';
 import {
-  ArrowRight, Calendar, Check, CircleCheck, Clock, Coin, Connection, DataAnalysis, DataLine, Delete, EditPen, Lock, Monitor,
-  Plus, Refresh, Search, Setting, SwitchButton, Tickets, Upload, User, UserFilled, Wallet, WarningFilled
+  ArrowRight, Calendar, Check, CircleCheck, Clock, Coin, Connection, DataLine, Delete, EditPen, Lock, Monitor,
+  Plus, Refresh, Search, SwitchButton, Tickets, Upload, UserFilled, WarningFilled
 } from '@element-plus/icons-vue';
 
 const RequestUsage = defineAsyncComponent(() => import('./RequestUsage.vue'));
 const UpdateManager = defineAsyncComponent(() => import('./UpdateManager.vue'));
+
+const navItems = [
+  { key: 'overview', label: '总览', shortLabel: '总览', icon: Monitor },
+  { key: 'accounts', label: '账号监控', shortLabel: '账号', icon: UserFilled },
+  { key: 'requests', label: '请求记录', shortLabel: '请求', icon: Tickets },
+  { key: 'checkins', label: '签到记录', shortLabel: '签到', icon: Calendar },
+  { key: 'updates', label: '系统更新', shortLabel: '更新', icon: Upload }
+];
+
+const rangePresets = [
+  { days: 7, label: '近 7 天' },
+  { days: 30, label: '近 30 天' },
+  { days: 90, label: '近 90 天' },
+  { days: 365, label: '近 365 天' }
+];
+
 const authenticated = ref(false);
 const loginPassword = ref('');
 const localLoginPassword = ref('');
@@ -334,6 +758,8 @@ const logPageSize = 50;
 const logIssues = ref([]);
 const dateRange = ref(defaultDateRange());
 const checkinMonth = ref(localDateKey(new Date()).slice(0, 7));
+const checkinPage = ref(1);
+const checkinPageSize = 15;
 let summaryRequest = 0;
 let logRequest = 0;
 let usageRequest = 0;
@@ -341,38 +767,87 @@ let settingsRequest = 0;
 
 const currentAccount = computed(() => accounts.value.find(account => account.id === activeAccountId.value) || null);
 const checkinSettingsAccount = computed(() => accounts.value.find(account => account.id === checkinSettingsAccountId.value) || null);
-const connectionLabel = computed(() => {
-  if (!accounts.value.length || !summary.value) return '等待连接';
-  if (summary.value.stale) return '上次读取的数据';
-  return summary.value.partial ? '部分账号需检查' : '数据已连接';
-});
 const editingAccount = computed(() => accounts.value.find(account => account.id === settingsDraft.id) || null);
 const editingSameOrigin = computed(() => editingAccount.value?.origin === settingsDraft.origin.trim().replace(/\/$/, ''));
 const hasSavedToken = computed(() => editingSameOrigin.value && editingAccount.value?.hasPersonalToken);
 const visibleAccounts = computed(() => activeAccountId.value ? accounts.value.filter(account => account.id === activeAccountId.value) : accounts.value);
 const siteHost = computed(() => {
   if (!activeAccountId.value) return '全部账号 · ' + accounts.value.length;
-  try { return new URL(currentAccount.value?.origin).host; } catch { return ''; }
+  return hostOf(currentAccount.value?.origin);
 });
-const pageTitle = computed(() => ({ overview: '账户总览', accounts: '账号监控', requests: '请求记录', checkins: '签到记录', updates: '系统更新' })[activeView.value]);
+const pageTitle = computed(() => ({
+  overview: '账户总览',
+  accounts: '账号监控',
+  requests: '请求与消耗热力图',
+  checkins: '每日签到中心',
+  updates: '系统版本与更新'
+})[activeView.value]);
 const pageDescription = computed(() => ({
-  overview: '掌握账户额度、用量与签到奖励。',
-  accounts: '管理账号资料，查看各账号的连接与额度状态。',
-  requests: '查看各账号的每日、每周、每月消耗与请求明细。',
-  checkins: '安排每日签到，确认奖励与额度变化。',
-  updates: '检测版本、安装更新，并管理自动更新计划。'
+  overview: '掌握多账号实时余额、累计消耗与本月签到动态。',
+  accounts: '集中管理站点凭据、同步健康度与自动签到调度。',
+  requests: '通过热力图洞察每日/周/月额度消耗、请求频次与调用明细。',
+  checkins: '实时触发今日签到，核对奖励入账与前后额度变动。',
+  updates: '检测官方新版本、查看变更日志并执行安全一键升级。'
 })[activeView.value]);
 const currentMonth = computed(() => localDateKey(new Date()).slice(0, 7));
+const checkinRecords = computed(() => summary.value?.checkin?.records || []);
+const pagedCheckinRecords = computed(() => {
+  const start = (checkinPage.value - 1) * checkinPageSize;
+  return checkinRecords.value.slice(start, start + checkinPageSize);
+});
 const shownIssues = computed(() => activeView.value === 'requests' ? logIssues.value : summary.value?.issues || []);
+
+const checkedInCount = computed(() => visibleAccounts.value.filter(account => account.todayCheckin?.status === 'confirmed').length);
 const checkinTodayLabel = computed(() => {
-  const checked = visibleAccounts.value.filter(account => account.todayCheckin?.status === 'confirmed').length;
-  if (!activeAccountId.value) return checked + ' / ' + accounts.value.length + ' 个账号已签到';
-  return checked ? '已签到' : '未签到';
+  if (!activeAccountId.value) return checkedInCount.value + ' / ' + accounts.value.length + ' 个账号已签到';
+  return checkedInCount.value ? '今日已签到' : '今日未签到';
+});
+const checkinProgressPercent = computed(() => {
+  const total = visibleAccounts.value.length;
+  return total ? Math.round((checkedInCount.value / total) * 100) : 0;
+});
+const accountHealthPercent = computed(() => {
+  const total = summary.value?.accountCount || 0;
+  return total ? Math.round(((summary.value?.loadedAccountCount || 0) / total) * 100) : 0;
+});
+const connectedAccountCount = computed(() => visibleAccounts.value.filter(account => !account.lastSyncError && account.summary).length);
+const scheduledAccountCount = computed(() => visibleAccounts.value.filter(account => account.checkinSchedule?.enabled).length);
+const portfolioTotalQuota = computed(() => {
+  const values = visibleAccounts.value.map(account => account.summary?.user?.quota).filter(val => typeof val === 'number' && Number.isFinite(val));
+  return values.length ? values.reduce((sum, val) => sum + val, 0) : null;
+});
+const accountShareRows = computed(() => {
+  const items = accounts.value.map(account => ({
+    id: account.id,
+    name: account.name,
+    lastSyncError: account.lastSyncError,
+    summary: account.summary,
+    quota: typeof account.summary?.user?.quota === 'number' ? account.summary.user.quota : 0,
+    usedQuota: account.summary?.user?.usedQuota ?? null,
+    requestCount: account.summary?.user?.requestCount ?? null
+  }));
+  const total = items.reduce((sum, item) => sum + Math.max(0, item.quota), 0);
+  return items
+    .map(item => ({ ...item, percent: total > 0 ? Math.round((Math.max(0, item.quota) / total) * 100) : 0 }))
+    .sort((left, right) => right.quota - left.quota);
+});
+const activePresetDays = computed(() => {
+  const today = localDateKey(new Date());
+  if (!dateRange.value?.[0] || dateRange.value[1] !== today) return 0;
+  for (const preset of rangePresets) {
+    if (dateRange.value[0] === localDateKey(new Date(Date.now() - (preset.days - 1) * 86400000))) return preset.days;
+  }
+  return 0;
 });
 
+function hostOf(origin) {
+  try { return new URL(origin).host; } catch { return ''; }
+}
 function emptyDraft() {
-  return { id: '', name: '', origin: 'https://anyrouter.top', userId: '', personalToken: '',
-    verificationCookies: { acw_sc__v2: '', acw_tc: '', cdn_sec_tc: '' }, clearVerificationCookies: false };
+  return {
+    id: '', name: '', origin: 'https://anyrouter.top', userId: '', personalToken: '',
+    verificationCookies: { acw_sc__v2: '', acw_tc: '', cdn_sec_tc: '' }, clearVerificationCookies: false
+  };
 }
 function localDateKey(date) {
   return date.toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' });
@@ -381,8 +856,8 @@ function defaultDateRange() {
   const end = new Date();
   return [localDateKey(new Date(end.getTime() - 29 * 86400000)), localDateKey(end)];
 }
-function loadAllLogs() {
-  dateRange.value = [localDateKey(new Date(Date.now() - 364 * 86400000)), localDateKey(new Date())];
+function applyRangePreset(days) {
+  dateRange.value = [localDateKey(new Date(Date.now() - (days - 1) * 86400000)), localDateKey(new Date())];
   void loadRequests();
 }
 async function api(url, options = {}) {
@@ -480,8 +955,7 @@ async function saveSettings() {
   } catch (error) {
     if (settingsVisible.value) formError.value = error.message;
     else pageError.value = error.message;
-  }
-  finally { savingSettings.value = false; }
+  } finally { savingSettings.value = false; }
 }
 function openCheckinSettings(account) {
   checkinSettingsAccountId.value = account.id;
@@ -503,9 +977,7 @@ async function saveCheckinSettings(checkinSchedule) {
     ElMessage.success(account.name + ' 的签到设置已保存');
   } catch (error) {
     checkinSettingsError.value = error.message;
-  } finally {
-    savingCheckinSettings.value = false;
-  }
+  } finally { savingCheckinSettings.value = false; }
 }
 async function runCheckin(account) {
   if (signingAccounts.value.includes(account.id)) return;
@@ -519,7 +991,6 @@ async function runCheckin(account) {
   } catch (error) { ElMessage.error(error.message); }
   finally { signingAccounts.value = signingAccounts.value.filter(id => id !== account.id); }
 }
-
 async function pollCheckins() {
   if (!authenticated.value || savingSettings.value || savingCheckinSettings.value || refreshing.value || loadingSummary.value || signingAccounts.value.length) return;
   const previous = accounts.value.map(account => account.todayCheckin?.confirmedAt || '').join('|');
@@ -527,7 +998,7 @@ async function pollCheckins() {
     await loadSettings();
     const current = accounts.value.map(account => account.todayCheckin?.confirmedAt || '').join('|');
     if (previous !== current) await loadSummary();
-  } catch { /* The next poll retries while the last known state remains visible. */ }
+  } catch { /* Retry on next poll */ }
 }
 async function loadSummary(force = false) {
   if (!authenticated.value) return { ok: false };
@@ -617,8 +1088,10 @@ async function loadUsage(force = false) {
   loadingUsage.value = true;
   usageError.value = '';
   try {
-    const query = new URLSearchParams({ accountId, from: dateRange.value[0], to: dateRange.value[1],
-      date: selectedUsageDate.value, refresh: String(force) });
+    const query = new URLSearchParams({
+      accountId, from: dateRange.value[0], to: dateRange.value[1],
+      date: selectedUsageDate.value, refresh: String(force)
+    });
     const result = await api('/api/data/usage?' + query);
     if (requestId !== usageRequest || accountId !== activeAccountId.value) return { ok: false };
     usageStatistics.value = result;
@@ -649,8 +1122,13 @@ function selectView(view) {
   if (view === 'requests') void loadRequests();
   if (view !== 'requests' && view !== 'updates' && !summary.value) void loadSummary();
 }
+function changeCheckinMonth() {
+  checkinPage.value = 1;
+  void loadSummary();
+}
 async function switchAccount(accountId) {
   activeAccountId.value = accountId || '';
+  checkinPage.value = 1;
   summary.value = null;
   summaryRequest += 1;
   logRequest += 1;

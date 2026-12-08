@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1c2233"/>
+      <stop offset="100%" stop-color="#0f131d"/>
+    </linearGradient>
+    <linearGradient id="route" x1="16" y1="48" x2="48" y2="14" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6b8cff"/>
+      <stop offset="55%" stop-color="#3b63f6"/>
+      <stop offset="100%" stop-color="#38d9a9"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="14" y1="10" x2="46" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#bg)"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.25" stroke="#ffffff" stroke-opacity="0.12" stroke-width="1.5"/>
+  <path d="M12 16C12 10.477 16.477 6 22 6H42C47.523 6 52 10.477 52 16V20C42 26 22 26 12 20V16Z" fill="url(#shine)"/>
+  <!-- Precision signal arc -->
+  <path d="M16 39C16 25.745 26.745 15 40 15" stroke="#6b8cff" stroke-opacity="0.28" stroke-width="2.2" stroke-linecap="round"/>
+  <!-- Stylized geometric A / multi-path router -->
+  <path d="M17.5 47L32 16.5L46.5 47" stroke="url(#route)" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Crossbar signal bridge -->
+  <path d="M23.5 36.5H40.5" stroke="#ffffff" stroke-opacity="0.9" stroke-width="3.6" stroke-linecap="round"/>
+  <!-- Apex live telemetry node -->
+  <circle cx="32" cy="16.5" r="4.2" fill="#38d9a9"/>
+  <circle cx="32" cy="16.5" r="7.5" stroke="#38d9a9" stroke-opacity="0.32" stroke-width="1.5"/>
+  <!-- Endpoint nodes -->
+  <circle cx="17.5" cy="47" r="3" fill="#89a5ff"/>
+  <circle cx="46.5" cy="47" r="3" fill="#38d9a9"/>
+</svg>

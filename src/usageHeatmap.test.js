@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  SELECTED_BORDER_COLOR,
   buildHeatmapModel,
   computeHeatmapStats,
   createLevelScale,
@@ -69,7 +70,7 @@ test('daily heatmap uses calendar matrix for short ranges and contribution map f
   assert.equal(shortModel.xAxisData.length, 7);
   assert.equal(shortModel.data.length, 30);
   const selectedCell = shortModel.data.find(item => item.bucket.date === '2026-12-01');
-  assert.equal(selectedCell.itemStyle.borderColor, '#0b5a49');
+  assert.equal(selectedCell.itemStyle.borderColor, SELECTED_BORDER_COLOR);
 
   const fullYear = makeDailyBuckets('2025-12-08', 365);
   const longModel = buildHeatmapModel({
