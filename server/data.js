@@ -7,7 +7,10 @@ function sumKnown(values, emptyValue = null) {
 
 export function aggregateSummaries(results, month) {
   const live = results.filter(result => result.summary && !result.summary.stale);
-  const summaries = live.map(result => result.summary);
+  // Keep the last known totals visible when the whole site is unavailable. Never mix
+  // failed accounts into a partially successful live total.
+  const included = live.length ? live : results.filter(result => result.summary);
+  const summaries = included.map(result => result.summary);
   const checkins = summaries.filter(summary => summary.checkin?.available && summary.checkin.month === month);
   const issues = results.flatMap(result => {
     const error = result.error || result.summary?.warning || result.summary?.checkin?.error;
@@ -15,7 +18,7 @@ export function aggregateSummaries(results, month) {
     return error ? [{ accountId: result.account.id, accountName: result.account.name, error, ...(diagnostic ? { diagnostic } : {}) }] : [];
   });
   const emptyValue = results.length ? null : 0;
-  const records = live.flatMap(({ account, summary }) =>
+  const records = included.flatMap(({ account, summary }) =>
     summary.checkin?.available && summary.checkin.month === month
       ? summary.checkin.records.map(record => ({ ...record, accountId: account.id, accountName: account.name }))
       : []
@@ -27,7 +30,9 @@ export function aggregateSummaries(results, month) {
     loadedAccountCount: live.length,
     partial: issues.length > 0 || live.length < results.length,
     issues,
-    fetchedAt: new Date().toISOString(),
+    fetchedAt: summaries.map(summary => summary.fetchedAt).filter(Boolean).sort()[0] || null,
+    cached: summaries.some(summary => summary.cached),
+    stale: !live.length && included.length > 0,
     user: {
       quota: sumKnown(summaries.map(summary => summary.user.quota), emptyValue),
       usedQuota: sumKnown(summaries.map(summary => summary.user.usedQuota), emptyValue),

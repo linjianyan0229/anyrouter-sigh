@@ -92,12 +92,16 @@ export function createOriginRequestGate({ intervalMs = 1000, cooldownMs = defaul
         const rejectCooling = () => {
           if (state.failure && clock() < state.until) throw coolingError(state.failure, state.until, state.fallback, true);
         };
-        rejectCooling();
-        const delay = state.nextAt - clock();
-        if (delay > 0) await wait(delay);
-        rejectCooling();
-        state.nextAt = clock() + intervalMs;
-        try { return await operation(); }
+        // Retries within the same operation keep the origin lock and consume another slot.
+        const reserveSlot = async () => {
+          rejectCooling();
+          const delay = state.nextAt - clock();
+          if (delay > 0) await wait(delay);
+          rejectCooling();
+          state.nextAt = clock() + intervalMs;
+        };
+        await reserveSlot();
+        try { return await operation(reserveSlot); }
         catch (error) {
           if (error?.code === 'UPSTREAM_RATE_LIMITED') {
             const seconds = error.details?.retryAfterSeconds;
@@ -176,10 +180,10 @@ export async function requestJson({
   gate = upstreamGate
 }) {
   const origin = new URL(route, vault.origin).origin;
-  return gate.run(origin, () => performJsonRequest({ vault, persistVault, route, method, token, userId, body, timeoutMs }));
+  return gate.run(origin, reserveSlot => performJsonRequest({ reserveSlot, vault, persistVault, route, method, token, userId, body, timeoutMs }));
 }
 
-async function performJsonRequest({ vault, persistVault, route, method, token, userId, body, timeoutMs }) {
+async function performJsonRequest({ reserveSlot, vault, persistVault, route, method, token, userId, body, timeoutMs }) {
   const vaultReference = vault;
   const url = new URL(route, vault.origin);
   const headers = {
@@ -194,6 +198,7 @@ async function performJsonRequest({ vault, persistVault, route, method, token, u
   let requestCookies = { ...vault.cookies };
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (attempt > 0) await reserveSlot();
     const requestHeaders = { ...headers };
     const cookies = cookieHeader(requestCookies);
     if (cookies) requestHeaders.Cookie = cookies;

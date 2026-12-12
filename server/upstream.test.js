@@ -62,6 +62,21 @@ test('same-origin requests serialize and space starts while other origins remain
   assert.equal(calls[1] - calls[0], 1000);
 });
 
+test('each retry reserves a full interval before the next queued request', async () => {
+  let time = now;
+  const starts = [];
+  const gate = createOriginRequestGate({ intervalMs: 3000, clock: () => time, wait: async delay => { time += delay; } });
+  await Promise.all([
+    gate.run(url.origin, async reserveSlot => {
+      starts.push(time);
+      await reserveSlot();
+      starts.push(time);
+    }),
+    gate.run(url.origin, () => starts.push(time))
+  ]);
+  assert.deepEqual(starts, [now, now + 3000, now + 6000]);
+});
+
 test('rate limits stop queued account requests without contacting upstream until local cooldown expires', async () => {
   let time = now;
   let calls = 0;

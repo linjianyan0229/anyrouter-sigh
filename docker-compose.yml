@@ -22,6 +22,7 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       APP_SECRET: ${APP_SECRET:-}
       UPSTREAM_PROXY: ${UPSTREAM_PROXY:-}
+      UPSTREAM_INTERVAL_MS: ${UPSTREAM_INTERVAL_MS:-3000}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

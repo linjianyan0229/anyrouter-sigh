@@ -175,9 +175,10 @@
             <p>{{ pageDescription }}</p>
           </div>
           <div class="page-banner-meta">
-            <span v-if="activeView !== 'updates' && summary?.fetchedAt" class="sync-badge">
+            <span v-if="activeView === 'requests' && loadingUsage && usageStatistics" class="sync-badge" role="status">正在更新消耗统计</span>
+            <span v-else-if="!['updates', 'requests'].includes(activeView) && summary?.fetchedAt" class="sync-badge" role="status">
               <span class="status-dot" :class="{ connected: !summary.stale && !summary.partial }"></span>
-              <span>{{ summary.stale ? '上次更新' : '已同步' }} · {{ formatTime(summary.fetchedAt) }}</span>
+              <span>{{ syncLabel }} · {{ formatTime(summary.fetchedAt) }}</span>
             </span>
             <el-button v-if="activeView === 'accounts'" type="primary" :icon="Plus" @click="openSettings()">添加账号</el-button>
           </div>
@@ -190,7 +191,8 @@
         </div>
 
         <div v-if="shownIssues.length && activeView !== 'updates'" class="account-issues" role="status">
-          <strong>{{ activeAccountId ? '该账号数据读取未完成' : '部分账号读取未完成，汇总仅包含本次成功读取的数据' }}</strong>
+          <strong v-if="activeView !== 'requests' && summary?.stale">同步失败，正在显示上次保存的数据</strong>
+          <strong v-else>{{ activeAccountId ? '该账号数据读取未完成' : '部分账号读取未完成，汇总仅包含可用数据' }}</strong>
           <div v-for="issue in shownIssues" :key="issue.accountId" class="account-issue">
             <span>
               {{ issue.accountName }} · {{ issue.error }}
@@ -218,7 +220,7 @@
                 <el-button type="primary" size="large" @click="openSettings">配置账号<el-icon class="el-icon--right"><ArrowRight /></el-icon></el-button>
               </section>
 
-              <template v-if="summary && accounts.length">
+              <template v-if="summary?.user && accounts.length">
                 <section class="bento-top">
                   <article class="hero-balance-panel">
                     <div class="hero-balance-top">
@@ -237,8 +239,9 @@
                       <span v-if="activeAccountId" class="hero-auth-badge">
                         {{ summary.authSource === 'personal' ? '个人令牌' : '会话认证' }}
                       </span>
+                      <span v-else-if="summary.stale" class="hero-auth-badge is-warn">历史快照</span>
                       <span v-else-if="summary.partial" class="hero-auth-badge is-warn">部分数据</span>
-                      <span v-else class="hero-auth-badge">全部在线</span>
+                      <span v-else class="hero-auth-badge">{{ summary.cached ? '已保存快照' : '全部在线' }}</span>
                     </div>
 
                     <div class="hero-balance-figure">
@@ -300,7 +303,7 @@
                         <div class="progress-fill" :style="{ width: activeAccountId ? '100%' : accountHealthPercent + '%' }"></div>
                       </div>
                       <div class="bento-foot">
-                        <span>{{ activeAccountId ? '站点实时直连读取' : '支持多站点独立换算比例' }}</span>
+                        <span>{{ activeAccountId ? '按站点额度比例换算' : '支持多站点独立换算比例' }}</span>
                         <button type="button" class="text-link-btn" @click="selectView('requests')">查看消耗热力图<el-icon><ArrowRight /></el-icon></button>
                       </div>
                     </article>
@@ -312,7 +315,7 @@
                     <div class="panel-card-head">
                       <div>
                         <h3>{{ activeAccountId ? '账户详情规格' : '各账号可用额度分布' }}</h3>
-                        <p>{{ activeAccountId ? '来自 AnyRouter 个人资料接口的实时快照' : '点击任意账号可直接切换至单账号视图' }}</p>
+                        <p>{{ activeAccountId ? '来自 AnyRouter 个人资料接口的最近快照' : '点击任意账号可直接切换至单账号视图' }}</p>
                       </div>
                       <button type="button" class="text-link-btn" @click="selectView(activeAccountId ? 'requests' : 'accounts')">
                         {{ activeAccountId ? '请求记录' : '全部账号' }}<el-icon><ArrowRight /></el-icon>
@@ -379,7 +382,7 @@
                   </article>
                 </section>
 
-                <p class="source-note">{{ activeAccountId ? '当前账号数据由上游站点接口直接读取。' : '汇总已按各账号站点额度换算比例统一折算，点击任意账号可下钻查看明细。' }}</p>
+                <p class="source-note">{{ activeAccountId ? '显示上次同步的账号数据，点击刷新可立即重新读取。' : '汇总已按各账号站点额度换算比例统一折算，点击任意账号可下钻查看明细。' }}</p>
               </template>
 
               <div v-if="loadingSummary && !summary" class="skeleton-bento" role="status" aria-label="正在读取账号数据">
@@ -439,7 +442,7 @@
                       <div class="account-mini-stats">
                         <div class="account-mini-row"><span>累计消耗</span><strong>{{ currency(account.summary?.user?.usedQuota) }}</strong></div>
                         <div class="account-mini-row"><span>API 请求</span><strong>{{ number(account.summary?.user?.requestCount) }}</strong></div>
-                        <div class="account-mini-row"><span>本月签到</span><strong>{{ account.summary?.checkin?.checkinCount ?? '—' }}</strong></div>
+                        <div class="account-mini-row"><span>本月签到</span><strong>{{ account.summary?.checkin?.month === currentMonth ? account.summary.checkin.checkinCount ?? '—' : '—' }}</strong></div>
                       </div>
                     </div>
 
@@ -515,13 +518,13 @@
                     end-placeholder="结束日期"
                     :clearable="false"
                   />
-                  <el-button type="primary" :icon="Search" :loading="loadingLogs || loadingUsage || loadingSummary" @click="loadRequests()">查询</el-button>
+                  <el-button type="primary" :icon="Search" :loading="loadingLogs || loadingUsage" @click="loadRequests()">查询</el-button>
                 </div>
               </section>
 
               <RequestUsage
                 :statistics="usageStatistics"
-                :loading="loadingUsage || loadingSummary"
+                :loading="loadingUsage && !usageStatistics"
                 :error="usageError"
                 :selected-date="selectedUsageDate"
                 @update:selected-date="changeUsageDate"
@@ -609,7 +612,7 @@
                   </div>
                   <el-date-picker v-model="checkinMonth" type="month" value-format="YYYY-MM" placeholder="选择月份" :clearable="false" @change="changeCheckinMonth" />
                 </div>
-                <el-table :data="pagedCheckinRecords" v-loading="loadingSummary" stripe empty-text="当前月份暂无签到记录">
+                <el-table :data="pagedCheckinRecords" v-loading="loadingSummary && !summary?.checkin?.available" stripe empty-text="当前月份暂无签到记录">
                   <el-table-column v-if="!activeAccountId" prop="accountName" label="账号" min-width="140" show-overflow-tooltip />
                   <el-table-column prop="date" label="签到日期" min-width="150" />
                   <el-table-column prop="reward" label="奖励额度" min-width="130" align="right">
@@ -762,6 +765,7 @@ const checkinPage = ref(1);
 const checkinPageSize = 15;
 let summaryRequest = 0;
 let logRequest = 0;
+let logWindow;
 let usageRequest = 0;
 let settingsRequest = 0;
 
@@ -783,13 +787,18 @@ const pageTitle = computed(() => ({
   updates: '系统版本与更新'
 })[activeView.value]);
 const pageDescription = computed(() => ({
-  overview: '掌握多账号实时余额、累计消耗与本月签到动态。',
+  overview: '掌握多账号可用余额、累计消耗与本月签到动态。',
   accounts: '集中管理站点凭据、同步健康度与自动签到调度。',
   requests: '通过热力图洞察每日/周/月额度消耗、请求频次与调用明细。',
   checkins: '实时触发今日签到，核对奖励入账与前后额度变动。',
   updates: '检测官方新版本、查看变更日志并执行安全一键升级。'
 })[activeView.value]);
 const currentMonth = computed(() => localDateKey(new Date()).slice(0, 7));
+const syncLabel = computed(() => {
+  if (loadingSummary.value) return '后台更新中';
+  if (summary.value?.stale) return '上次成功同步';
+  return summary.value?.cached ? '缓存快照' : '已同步';
+});
 const checkinRecords = computed(() => summary.value?.checkin?.records || []);
 const pagedCheckinRecords = computed(() => {
   const start = (checkinPage.value - 1) * checkinPageSize;
@@ -866,9 +875,7 @@ async function api(url, options = {}) {
     headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...options.headers }
   });
   const result = await response.json().catch(() => ({}));
-  if (response.status === 401 && result.code === 'LOCAL_SESSION_REQUIRED') {
-    authenticated.value = false;
-  }
+  if (response.status === 401 && result.code === 'LOCAL_SESSION_REQUIRED') clearSession();
   if (!response.ok) {
     const error = new Error(result.error || '请求失败');
     error.code = result.code || '';
@@ -891,28 +898,24 @@ async function login() {
     authenticated.value = true;
     loginPassword.value = '';
     activeAccountId.value = '';
-    await loadSettings();
-    if (activeView.value !== 'updates') await loadSummary();
-    if (activeView.value === 'requests') await loadRequests();
+    if (activeView.value === 'updates') await loadSettings();
+    else if (activeView.value === 'requests') await Promise.all([loadSummary(), loadRequests()]);
+    else await loadSummary();
   } catch (error) {
     loginError.value = error.message;
   } finally { loginBusy.value = false; }
 }
 async function logout() {
   await api('/api/logout', { method: 'POST' }).catch(() => {});
-  summaryRequest += 1;
-  logRequest += 1;
-  usageRequest += 1;
-  usageStatistics.value = null;
-  usageError.value = '';
-  loadingUsage.value = false;
+  clearSession();
+}
+function clearSession() {
+  resetDashboard();
+  logWindow = null;
   settingsRequest += 1;
   authenticated.value = false;
   accounts.value = [];
   activeAccountId.value = '';
-  summary.value = null;
-  logs.value = [];
-  logIssues.value = [];
   pageError.value = '';
   settingsVisible.value = false;
   checkinSettingsVisible.value = false;
@@ -948,6 +951,7 @@ async function saveSettings() {
     });
     settingsVisible.value = false;
     Object.assign(settingsDraft, emptyDraft());
+    if (!creating && !saved.account.summary) resetDashboard();
     await loadSettings();
     const result = await refreshData(saved.account.id, false);
     if (result?.ok) ElMessage.success(creating ? '账号已添加，数据已读取' : '账号已更新，数据已刷新');
@@ -984,8 +988,7 @@ async function runCheckin(account) {
   signingAccounts.value = [...signingAccounts.value, account.id];
   try {
     const { result } = await api('/api/accounts/' + encodeURIComponent(account.id) + '/checkin', { method: 'POST' });
-    await loadSettings();
-    await loadSummary();
+    await loadSummary('snapshot');
     if (result.status === 'confirmed') ElMessage.success(account.name + ' · 今日签到已确认' + (result.reward == null ? '' : ' +' + currency(result.reward)));
     else ElMessage.warning(result.message || '签到结果待确认');
   } catch (error) { ElMessage.error(error.message); }
@@ -997,27 +1000,39 @@ async function pollCheckins() {
   try {
     await loadSettings();
     const current = accounts.value.map(account => account.todayCheckin?.confirmedAt || '').join('|');
-    if (previous !== current) await loadSummary();
+    if (previous !== current) await loadSummary('snapshot');
   } catch { /* Retry on next poll */ }
 }
-async function loadSummary(force = false) {
+async function loadSummary(mode = 'auto') {
   if (!authenticated.value) return { ok: false };
   const requestId = ++summaryRequest;
   const accountId = activeAccountId.value;
   const month = checkinMonth.value || currentMonth.value;
+  const isCurrent = () => authenticated.value && requestId === summaryRequest && accountId === activeAccountId.value &&
+    month === (checkinMonth.value || currentMonth.value);
+  const url = '/api/data/summary?' + new URLSearchParams({ accountId, month });
   loadingSummary.value = true;
   pageError.value = '';
   try {
-    const result = force
-      ? await api('/api/refresh', { method: 'POST', body: JSON.stringify({ accountId, month }) })
-      : await api('/api/data/summary?' + new URLSearchParams({ accountId, month }));
-    if (requestId !== summaryRequest || accountId !== activeAccountId.value || month !== (checkinMonth.value || currentMonth.value)) return { ok: false };
+    let result;
+    if (mode === 'force') {
+      result = await api('/api/refresh', { method: 'POST', body: JSON.stringify({ accountId, month }) });
+    } else {
+      result = await api(url + '&snapshot=true');
+      if (!isCurrent()) return { ok: false };
+      if (mode === 'auto' && result.needsRefresh) {
+        accounts.value = result.accounts;
+        summary.value = result.fetchedAt ? result : null;
+        result = await api(url);
+      }
+    }
+    if (!isCurrent()) return { ok: false };
     summary.value = result;
     accounts.value = result.accounts;
     return { ok: !result.stale && !result.partial && !result.issues?.length };
   } catch (error) {
-    if (requestId === summaryRequest) {
-      summary.value = null;
+    if (isCurrent()) {
+      if (summary.value) summary.value = { ...summary.value, stale: true };
       pageError.value = error.message;
     }
     return { ok: false };
@@ -1031,11 +1046,11 @@ async function refreshData(accountId = activeAccountId.value, notify = true) {
   try {
     let result;
     if (accountId === activeAccountId.value) {
-      result = await loadSummary(true);
+      result = await loadSummary('force');
     } else {
       const refreshed = await api('/api/refresh', { method: 'POST', body: JSON.stringify({ accountId, month: checkinMonth.value || currentMonth.value }) });
       result = { ok: !refreshed.stale && !refreshed.issues?.length };
-      await loadSummary();
+      await loadSummary('snapshot');
     }
     if (activeView.value === 'requests') {
       const logResult = await loadRequests(true);
@@ -1047,13 +1062,12 @@ async function refreshData(accountId = activeAccountId.value, notify = true) {
     }
     return result;
   } catch (error) {
+    if (accountId !== activeAccountId.value) await loadSummary('snapshot');
     pageError.value = error.message;
-    await loadSettings();
-    if (accountId !== activeAccountId.value) await loadSummary();
     return { ok: false };
   } finally { refreshing.value = false; }
 }
-async function loadLogs(page = 1) {
+async function loadLogs(page = 1, force = false) {
   if (!authenticated.value || !dateRange.value?.[0] || !dateRange.value?.[1]) return { ok: false };
   const requestId = ++logRequest;
   const accountId = activeAccountId.value;
@@ -1062,8 +1076,13 @@ async function loadLogs(page = 1) {
   logIssues.value = [];
   try {
     const from = new Date(dateRange.value[0] + 'T00:00:00+08:00').toISOString();
-    const end = Math.min(new Date(dateRange.value[1] + 'T00:00:00+08:00').getTime() + 86400000, Date.now());
-    const query = new URLSearchParams({ accountId, from, to: new Date(end).toISOString(), page: String(page), pageSize: String(logPageSize) });
+    // Pin the cutoff across pagination and rapid repeat queries so page prefixes can be reused.
+    const end = Date.parse(dateRange.value[1] + 'T00:00:00+08:00') + 86400000;
+    const now = Date.now();
+    if (force || logWindow?.from !== from || logWindow.end !== end || (page === 1 && now - logWindow.at >= 60000)) {
+      logWindow = { from, end, at: now, to: new Date(Math.min(end, now)).toISOString() };
+    }
+    const query = new URLSearchParams({ accountId, from, to: logWindow.to, page: String(page), pageSize: String(logPageSize), refresh: String(force) });
     const result = await api('/api/data/logs?' + query);
     if (requestId !== logRequest || accountId !== activeAccountId.value) return { ok: false };
     logs.value = result.records;
@@ -1087,25 +1106,35 @@ async function loadUsage(force = false) {
   const accountId = activeAccountId.value;
   loadingUsage.value = true;
   usageError.value = '';
+  const previous = usageStatistics.value;
+  if (previous && (previous.from !== dateRange.value[0] || previous.to !== dateRange.value[1] || previous.date !== selectedUsageDate.value)) {
+    usageStatistics.value = null;
+  }
   try {
     const query = new URLSearchParams({
       accountId, from: dateRange.value[0], to: dateRange.value[1],
       date: selectedUsageDate.value, refresh: String(force)
     });
-    const result = await api('/api/data/usage?' + query);
-    if (requestId !== usageRequest || accountId !== activeAccountId.value) return { ok: false };
+    const url = '/api/data/usage?' + query;
+    const isCurrent = () => authenticated.value && requestId === usageRequest && accountId === activeAccountId.value;
+    let result = await api(force ? url : url + '&snapshot=true');
+    if (!isCurrent()) return { ok: false };
+    if (result.needsRefresh) {
+      usageStatistics.value = result.accounts.some(row => row.updatedAt) ? result : null;
+      result = await api(url);
+      if (!isCurrent()) return { ok: false };
+    }
     usageStatistics.value = result;
     return { ok: !result.partial };
   } catch (error) {
     if (requestId === usageRequest) {
-      usageStatistics.value = null;
       usageError.value = error.message;
     }
     return { ok: false };
   } finally { if (requestId === usageRequest) loadingUsage.value = false; }
 }
 async function loadRequests(force = false) {
-  const results = await Promise.all([loadLogs(1), loadUsage(force)]);
+  const results = await Promise.all([loadLogs(1, force), loadUsage(force)]);
   return { ok: results.every(result => result.ok) };
 }
 function changeUsageDate(date) {
@@ -1120,15 +1149,16 @@ function selectView(view) {
   activeView.value = view;
   pageError.value = '';
   if (view === 'requests') void loadRequests();
-  if (view !== 'requests' && view !== 'updates' && !summary.value) void loadSummary();
+  if (view !== 'requests' && view !== 'updates' && !summary.value && !loadingSummary.value) void loadSummary();
 }
 function changeCheckinMonth() {
   checkinPage.value = 1;
+  summary.value = null;
   void loadSummary();
 }
-async function switchAccount(accountId) {
-  activeAccountId.value = accountId || '';
+function resetDashboard() {
   checkinPage.value = 1;
+  loadingSummary.value = false;
   summary.value = null;
   summaryRequest += 1;
   logRequest += 1;
@@ -1139,8 +1169,13 @@ async function switchAccount(accountId) {
   logTotal.value = 0;
   logIssues.value = [];
   loadingLogs.value = false;
-  await loadSummary();
-  if (activeView.value === 'requests') await loadRequests();
+  loadingUsage.value = false;
+}
+async function switchAccount(accountId) {
+  activeAccountId.value = accountId || '';
+  resetDashboard();
+  if (activeView.value === 'requests') await Promise.all([loadSummary(), loadRequests()]);
+  else await loadSummary();
 }
 function activateAccount(accountId) {
   activeView.value = 'overview';
@@ -1174,10 +1209,7 @@ onMounted(async () => {
     const state = await api('/api/session');
     localLoginPassword.value = state.loginPassword || '';
     authenticated.value = state.authenticated;
-    if (authenticated.value) {
-      await loadSettings();
-      await loadSummary();
-    }
+    if (authenticated.value) await loadSummary();
   } catch (error) { pageError.value = error.message; }
 });
 onUnmounted(() => clearInterval(checkinPollTimer));

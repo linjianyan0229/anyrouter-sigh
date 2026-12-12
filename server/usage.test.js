@@ -74,11 +74,38 @@ test('concurrent requests reuse cached daily totals and forced refresh replaces 
   await Promise.all([service.ensure(account, ['2026-12-01']), service.ensure(account, ['2026-12-01'])]);
   assert.equal(calls(), 1);
   records.push(request(2, '2026-12-01', 300));
-  await service.ensure(account, ['2026-12-01'], { force: true });
+  await Promise.all([service.ensure(account, ['2026-12-01'], { force: true }), service.ensure(account, ['2026-12-01'], { force: true })]);
+  assert.equal(calls(), 2);
   assert.equal(account.usageHistory[0].rawQuota, 400);
   assert.equal(account.usageHistory[0].requestCount, 2);
   assert.equal(account.usageHistory.length, 1);
   await service.waitForIdle();
+});
+
+test('usage snapshot detects missing and expired days without starting any collection', async () => {
+  let time = now;
+  const { service, account, calls } = fixture([], { clock: () => time });
+  const today = ['2026-12-05'];
+  assert.equal(service.needsRefresh(account, today), true);
+  assert.equal(calls(), 0);
+  await service.ensure(account, today);
+  assert.equal(service.needsRefresh(account, today), false);
+  time += 300000;
+  assert.equal(service.needsRefresh(account, today), true);
+  assert.equal(calls(), 1);
+});
+
+test('lagging totals reuse the first log page but still recheck multi-page results', async () => {
+  const records = Array.from({ length: 101 }, (_, index) => request(index, '2026-12-01'));
+  const { service, account, calls } = fixture(records, {
+    readTotals: async (account, range, firstPage) => {
+      assert.equal((await firstPage()).total, 101);
+      return null;
+    }
+  });
+  await service.ensure(account, ['2026-12-01']);
+  assert.equal(calls(), 3);
+  assert.equal(account.usageHistory[0].requestCount, 101);
 });
 
 test('validated upstream daily aggregates bypass log scanning and preserve empty days', async () => {

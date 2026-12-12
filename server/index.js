@@ -8,9 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createVaultStore, parseCookieHeader } from './store.js';
-import { requestJson, UpstreamError, upstreamDiagnostic } from './upstream.js';
+import { createReadCache, createSummaryReader, summarySnapshot } from './cache.js';
+import { requestJson, UpstreamError, upstreamDiagnostic, createOriginRequestGate } from './upstream.js';
 import { aggregateSummaries, mergeAccountLogs } from './data.js';
-import { createCheckinService, normalizeCheckinSchedule, validateCheckinSchedule, checkinDisplay, nextCheckinAt } from './checkin.js';
+import { checkinClock, createCheckinService, normalizeCheckinSchedule, validateCheckinSchedule, checkinDisplay, nextCheckinAt } from './checkin.js';
 import { createUsageService, buildUsageStatistics, requiredUsageDates, usageDateStart } from './usage.js';
 import { createUpdateService, compareVersions } from './update.js';
 import { launchNativeUpdater } from './native-updater.js';
@@ -77,7 +78,15 @@ const sessions = new Map();
 const loginAttempts = new Map();
 const vaultStore = createVaultStore(dataDirectory, process.env.APP_SECRET || '');
 let vaultState = await vaultStore.read();
+const intervalMs = Number(process.env.UPSTREAM_INTERVAL_MS || 3000);
+if (!Number.isSafeInteger(intervalMs) || intervalMs < 1000 || intervalMs > 60000) {
+  throw new Error('UPSTREAM_INTERVAL_MS 需要是 1000 至 60000 的整数');
+}
+const gate = createOriginRequestGate({ intervalMs });
 const accountAuth = new Map();
+const readDashboardSummary = createSummaryReader(readAccountSummary);
+const readScale = createReadCache({ ttlMs: 30 * 60 * 1000 });
+const logReaders = new WeakMap();
 const verificationCookieNames = ['acw_sc__v2', 'acw_tc', 'cdn_sec_tc'];
 let vaultWrites = Promise.resolve();
 const checkinService = createCheckinService({
@@ -219,7 +228,12 @@ async function persistUpdatedAccount(nextAccount, expectedAccount, { preserveCoo
       nextAccount.cookies = current.cookies;
       nextAccount.cookiesUpdatedAt = current.cookiesUpdatedAt;
     }
-    if (preserveSummary) nextAccount.summaryCache = current.summaryCache;
+    if (preserveSummary) {
+      nextAccount.summaryCache = current.summaryCache;
+      nextAccount.lastSyncError = current.lastSyncError;
+      nextAccount.lastSyncDiagnostic = current.lastSyncDiagnostic;
+      nextAccount.lastSyncFailedAt = current.lastSyncFailedAt;
+    }
     const nextState = {
       ...vaultState,
       accounts: vaultState.accounts.map(account => account.id === nextAccount.id ? nextAccount : account)
@@ -281,6 +295,7 @@ function readSessionCookie(request) {
 }
 
 function requireSession(request, response, next) {
+  response.setHeader('Cache-Control', 'no-store');
   const value = readSessionCookie(request);
   const key = value ? hash(value) : '';
   const expiresAt = sessions.get(key);
@@ -321,6 +336,7 @@ async function refreshAccessToken(account) {
 
   auth.refreshPromise = (async () => {
     const result = await requestJson({
+      gate,
       vault: account,
       persistVault: persistMutableAccount,
       route: '/api/user/auth/refresh',
@@ -356,7 +372,7 @@ async function authorizedRequest(account, route, userId = account.userId, option
   let auth = await getApiToken(requestAccount);
   if (accountById(requestAccount.id) !== requestAccount) throw new UpstreamError('账号凭据已更新，请重新读取数据', 409, 'CREDENTIALS_CHANGED');
   const send = async () => {
-    const result = await requestJson({ ...options, vault: requestAccount, persistVault: persistMutableAccount, route, token: auth.token, userId });
+    const result = await requestJson({ ...options, gate, vault: requestAccount, persistVault: persistMutableAccount, route, token: auth.token, userId });
     if (accountById(requestAccount.id) !== requestAccount) throw new UpstreamError('账号凭据已更新，请重新读取数据', 409, 'CREDENTIALS_CHANGED');
     return { auth, result, vaultReference: requestAccount };
   };
@@ -394,7 +410,7 @@ function amount(raw, scale) {
 }
 
 function monthValue(value) {
-  const month = value || new Date().toISOString().slice(0, 7);
+  const month = value || checkinClock().date.slice(0, 7);
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error('月份格式无效');
   return month;
 }
@@ -567,6 +583,8 @@ async function updateAccount(request, response, next) {
     if (credentialsChanged) {
       nextAccount.summaryCache = null;
       nextAccount.lastSyncError = '';
+      nextAccount.lastSyncDiagnostic = null;
+      nextAccount.lastSyncFailedAt = null;
       nextAccount.cookiesUpdatedAt = Object.keys(nextAccount.cookies).length ? new Date().toISOString() : null;
     }
     const preserveCookies = !originChanged && !input.cookieText?.trim() && !input.clearCookies && !input.clearVerificationCookies &&
@@ -604,16 +622,24 @@ app.delete('/api/accounts/:accountId', requireSession, async (request, response,
 
 app.get('/api/settings', requireSession, (request, response) => response.json(safeSettings()));
 
+// Only the public conversion factor is shared across accounts on the same site.
+function siteScale(account) {
+  return readScale(account.origin, async () => {
+    const status = await requestJson({ gate, vault: account, persistVault: persistMutableAccount, route: '/api/status' });
+    const scale = Number(status?.data?.quota_per_unit);
+    return Number.isFinite(scale) && scale > 0 ? scale : null;
+  });
+}
+
 async function readAccountSummary(account, month) {
   try {
     const missing = credentialError(account);
     if (missing) throw new UpstreamError(missing, 400, 'CREDENTIALS_REQUIRED');
     const [statusResult, profile] = await Promise.all([
-      requestJson({ vault: account, persistVault: persistMutableAccount, route: '/api/status' }).catch(error => ({ error })),
+      siteScale(account).then(scale => ({ scale }), error => ({ error })),
       readProfile(account)
     ]);
-    const status = statusResult?.data || {};
-    const scaleValue = Number(status.quota_per_unit || account.summaryCache?.user?.quotaPerUnit);
+    const scaleValue = Number(statusResult.scale || account.summaryCache?.user?.quotaPerUnit);
     const scale = Number.isFinite(scaleValue) && scaleValue > 0 ? scaleValue : null;
     let checkin;
     try {
@@ -624,6 +650,8 @@ async function readAccountSummary(account, month) {
       checkin = checkinProjection(checkinResult, month, scale);
       checkin.records = checkin.records.map(record => ({ ...checkinDisplay(account, record.date), ...record, status: 'confirmed' }));
     } catch (error) {
+      // A rate limit partway through a read must not replace a complete snapshot with empty records.
+      if (error.code === 'UPSTREAM_RATE_LIMITED' && account.summaryCache?.checkin?.available) throw error;
       checkin = { available: false, error: error.message, diagnostic: upstreamDiagnostic(error), month, records: [] };
     }
     if (profile.vaultReference !== accountById(account.id)) throw new UpstreamError('账号凭据已更新，请重新读取数据', 409, 'CREDENTIALS_CHANGED');
@@ -651,16 +679,16 @@ async function readAccountSummary(account, month) {
     account.summaryCache = result;
     account.lastSyncError = result.warning || checkin.error || '';
     account.lastSyncDiagnostic = result.diagnostic;
+    account.lastSyncFailedAt = null;
     if (!await persistMutableAccount(account)) throw new UpstreamError('账号凭据已更新，请重新读取数据', 409, 'CREDENTIALS_CHANGED');
     return result;
   } catch (error) {
     if (accountById(account.id) !== account) throw error;
     account.lastSyncError = error.message;
     account.lastSyncDiagnostic = upstreamDiagnostic(error);
+    account.lastSyncFailedAt = new Date().toISOString();
     await persistMutableAccount(account);
-    if (account.summaryCache?.checkin?.month === month) {
-      return { ...account.summaryCache, stale: true, warning: error.message, diagnostic: account.lastSyncDiagnostic, settings: safeSettings(account) };
-    }
+    if (account.summaryCache) return summarySnapshot(account, month).summary;
     throw error;
   }
 }
@@ -686,10 +714,7 @@ async function readAccountLogs(account, { page, pageSize, from, to, quotaPerUnit
     if (!Array.isArray(data?.items) || !Number.isFinite(Number(data.total))) {
       throw new UpstreamError('请求记录接口返回的数据结构无法识别', 502, 'UPSTREAM_LOG_SCHEMA');
     }
-    const statusResult = quotaPerUnit === undefined
-      ? await requestJson({ vault: account, persistVault: persistMutableAccount, route: '/api/status' }).catch(() => null)
-      : null;
-    const scaleValue = Number(quotaPerUnit || statusResult?.data?.quota_per_unit || account.summaryCache?.user?.quotaPerUnit);
+    const scaleValue = Number(quotaPerUnit || await siteScale(account).catch(() => null) || account.summaryCache?.user?.quotaPerUnit);
     const scale = Number.isFinite(scaleValue) && scaleValue > 0 ? scaleValue : null;
     return {
       accountId: account.id,
@@ -713,7 +738,7 @@ async function readAccountLogs(account, { page, pageSize, from, to, quotaPerUnit
     };
 }
 
-async function readAccountUsageTotals(account, { from, to }) {
+async function readAccountUsageTotals(account, { from, to }, firstPage) {
   const params = new URLSearchParams({
     start_timestamp: String(Math.ceil(from / 1000)), end_timestamp: String(Math.floor((to - 1) / 1000))
   });
@@ -725,7 +750,7 @@ async function readAccountUsageTotals(account, { from, to }) {
     return null;
   }
   if (!Array.isArray(aggregate)) return null;
-  const first = await readAccountLogs(account, { page: 1, pageSize: 100, from, to });
+  const first = await firstPage();
   if (!(first.quotaPerUnit > 0)) return null;
   const days = new Map();
   let requests = 0;
@@ -749,11 +774,11 @@ async function readAccountUsageTotals(account, { from, to }) {
   return { quotaPerUnit: first.quotaPerUnit, days: [...days.values()] };
 }
 
-async function readSummarySelection(accountId, month) {
+async function readSummarySelection(accountId, month, mode = 'auto') {
   const accounts = selectedAccounts(accountId);
   const results = await Promise.all(accounts.map(async account => {
     try {
-      return { account, summary: await readAccountSummary(account, month) };
+      return await readDashboardSummary(account, month, mode);
     } catch (error) {
       return { account, error: error.message, diagnostic: upstreamDiagnostic(error), cause: error };
     }
@@ -762,17 +787,17 @@ async function readSummarySelection(accountId, month) {
     throw new UpstreamError('账号列表或凭据已更新，请重新读取', 409, 'CREDENTIALS_CHANGED');
   }
   if (accountId && results[0].cause) throw results[0].cause;
+  const aggregate = aggregateSummaries(results, month);
   const summary = accountId ? {
-    ...results[0].summary,
-    scope: 'account',
-    issues: aggregateSummaries(results, month).issues
-  } : aggregateSummaries(results, month);
-  return { ...summary, accounts: vaultState.accounts.map(safeAccount) };
+    ...results[0].summary, accountId, scope: 'account', settings: safeSettings(accounts[0]), issues: aggregate.issues
+  } : aggregate;
+  return { ...summary, needsRefresh: results.some(result => result.needsRefresh), accounts: vaultState.accounts.map(safeAccount) };
 }
 
 app.get('/api/data/summary', requireSession, async (request, response, next) => {
   try {
-    response.json(await readSummarySelection(request.query.accountId, monthValue(request.query.month)));
+    const mode = request.query.snapshot === 'true' ? 'snapshot' : 'auto';
+    response.json(await readSummarySelection(request.query.accountId, monthValue(request.query.month), mode));
   } catch (error) {
     next(error);
   }
@@ -783,7 +808,7 @@ app.post('/api/refresh', requireSession, async (request, response, next) => {
     const accountId = request.body?.accountId;
     // Each API request updates response cookies and renews recognized verification cookies.
     // Session-only legacy accounts obtain their short-lived token through getApiToken.
-    response.json(await readSummarySelection(accountId, monthValue(request.body?.month)));
+    response.json(await readSummarySelection(accountId, monthValue(request.body?.month), 'force'));
   } catch (error) {
     next(error);
   }
@@ -812,10 +837,15 @@ app.get('/api/data/logs', requireSession, async (request, response, next) => {
     if (!Number.isFinite(from) || !Number.isFinite(to) || from < 0 || from >= to || to > Date.now() + 60000) {
       throw new Error('查询范围无效');
     }
+    // Keep UI pages separate from the uncached consistency checks used by usage collection.
+    const readPage = (account, page, pageSize) => {
+      if (!logReaders.has(account)) logReaders.set(account, createReadCache({ ttlMs: 60000, limit: 12 }));
+      const key = [Math.ceil(from / 1000), Math.floor((to - 1) / 1000), page, pageSize].join(':');
+      return logReaders.get(account)(key, () => readAccountLogs(account, { page, pageSize, from, to }), request.query.refresh === 'true');
+    };
     const result = request.query.accountId
-      ? await readAccountLogs(accounts[0], { page, pageSize, from, to })
-      : await mergeAccountLogs(accounts, { page, pageSize }, (account, upstreamPage, upstreamPageSize) =>
-        readAccountLogs(account, { page: upstreamPage, pageSize: upstreamPageSize, from, to }));
+      ? await readPage(accounts[0], page, pageSize)
+      : await mergeAccountLogs(accounts, { page, pageSize }, readPage);
     if (accounts.some(account => accountById(account.id) !== account)) {
       throw new UpstreamError('账号列表或凭据已更新，请重新读取', 409, 'CREDENTIALS_CHANGED');
     }
@@ -833,6 +863,12 @@ app.get('/api/data/usage', requireSession, async (request, response, next) => {
       date: String(request.query.date || ''), now };
     if (usageDateStart(options.to) > now || usageDateStart(options.date) > now) throw new Error('统计日期不能晚于今天');
     const dates = requiredUsageDates(options);
+    if (request.query.snapshot === 'true') {
+      const statistics = buildUsageStatistics(accounts, options);
+      statistics.scope = request.query.accountId ? 'account' : 'all';
+      statistics.needsRefresh = accounts.some(account => usageService.needsRefresh(account, dates));
+      return response.json(statistics);
+    }
     const results = await Promise.allSettled(accounts.map(account =>
       usageService.ensure(account, dates, { force: request.query.refresh === 'true' })));
     if (accounts.some(account => accountById(account.id) !== account)) {

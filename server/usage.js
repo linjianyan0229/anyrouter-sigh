@@ -127,8 +127,11 @@ export function createUsageService({ getAccounts, getAccount, readPage, readTota
       if (!(scale > 0)) throw new Error('无法获取站点额度换算比例，请检查账号连接');
       return [...days.values()].map(day => ({ ...day, quotaPerUnit: scale }));
     }
+    // Reuse the validation page if the aggregate lags; the final consistency check stays live.
+    let firstPage;
+    const readFirst = () => firstPage ??= readPage(account, { page: 1, pageSize: 100, from, to });
     if (readTotals) {
-      const aggregate = await readTotals(account, { from, to });
+      const aggregate = await readTotals(account, { from, to }, readFirst);
       if (aggregate) {
         for (const day of days.values()) day.quotaPerUnit = aggregate.quotaPerUnit;
         for (const day of aggregate.days) Object.assign(days.get(day.date), day);
@@ -142,7 +145,7 @@ export function createUsageService({ getAccounts, getAccount, readPage, readTota
     let quotaPerUnit;
     let firstIds;
     do {
-      const result = await readPage(account, { page, pageSize: 100, from, to, quotaPerUnit });
+      const result = page === 1 ? await readFirst() : await readPage(account, { page, pageSize: 100, from, to, quotaPerUnit });
       if (!Number.isSafeInteger(result.total) || result.total < 0 ||
         (total !== undefined && result.total !== total)) throw new Error('请求记录在统计期间发生变化，请刷新重试');
       total = result.total;
@@ -175,17 +178,21 @@ export function createUsageService({ getAccounts, getAccount, readPage, readTota
     return [...days.values()].map(day => ({ ...day, quotaPerUnit }));
   }
 
-  async function sync(account, dates, force) {
-    if (getAccount(account.id) !== account) throw new Error('账号凭据已更新，请重新读取统计');
-    const now = clock();
+  function pendingDates(account, dates, now) {
     const yesterday = checkinClock(now - dayMs).date;
     const history = new Map((account.usageHistory || []).map(day => [day.date, day]));
-    const needed = dates.filter(date => {
+    return dates.filter(date => {
       const cached = history.get(date);
-      return force || !cached || !(cached.quotaPerUnit > 0) || !Number.isSafeInteger(cached.rawQuota) ||
+      return !cached || !(cached.quotaPerUnit > 0) || !Number.isSafeInteger(cached.rawQuota) ||
         !Number.isSafeInteger(cached.requestCount) || !Number.isFinite(Date.parse(cached.updatedAt)) ||
         ((date >= yesterday || !cached.complete) && now - Date.parse(cached.updatedAt) >= refreshIntervalMs);
     });
+  }
+
+  async function sync(account, dates, force) {
+    if (getAccount(account.id) !== account) throw new Error('账号凭据已更新，请重新读取统计');
+    const now = clock();
+    const needed = force ? dates : pendingDates(account, dates, now);
     if (!needed.length) return;
     const collected = [];
     for (const range of missingRanges(needed, checkinClock(now).date)) collected.push(...await collect(account, range, now));
@@ -193,11 +200,15 @@ export function createUsageService({ getAccounts, getAccount, readPage, readTota
   }
 
   async function ensure(account, dates, { force = false } = {}) {
-    const previous = running.get(account.id) || Promise.resolve();
-    const operation = previous.catch(() => {}).then(() => sync(account, [...new Set(dates)].sort(), force));
-    running.set(account.id, operation);
+    const unique = [...new Set(dates)].sort();
+    const key = unique.join(',');
+    const previous = running.get(account.id);
+    if (previous?.account === account && previous.key === key && (previous.force || !force)) return previous.operation;
+    const tail = previous ? previous.operation.catch(() => {}) : Promise.resolve();
+    const operation = tail.then(() => sync(account, unique, force));
+    running.set(account.id, { account, key, force, operation });
     try { await operation; }
-    finally { if (running.get(account.id) === operation) running.delete(account.id); }
+    finally { if (running.get(account.id)?.operation === operation) running.delete(account.id); }
   }
 
   function tick() {
@@ -211,5 +222,7 @@ export function createUsageService({ getAccounts, getAccount, readPage, readTota
     }));
   }
 
-  return { ensure, tick, waitForIdle: () => Promise.allSettled([...running.values()]) };
+  const needsRefresh = (account, dates) => pendingDates(account, dates, clock()).length > 0;
+  const waitForIdle = () => Promise.allSettled([...running.values()].map(entry => entry.operation));
+  return { ensure, tick, needsRefresh, waitForIdle };
 }
