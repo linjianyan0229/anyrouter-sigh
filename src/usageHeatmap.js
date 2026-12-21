@@ -47,10 +47,11 @@ export function mondayOf(dateStr) {
 
 export function formatCompactMetric(value, metric) {
   if (!Number.isFinite(value)) return '—';
-  if (metric === 'requestCount') {
+  if (metric !== 'quota') {
     if (value === 0) return '0';
-    if (value < 1000) return `${Math.round(value)}次`;
+    if (value < 1000) return Math.round(value) + (metric === 'requestCount' ? '次' : '');
     if (value < 10000) return `${(value / 1000).toFixed(1)}k`;
+    if (value >= 1e8) return `${(value / 1e8).toFixed(1)}亿`;
     return `${(value / 10000).toFixed(1)}万`;
   }
   if (value === 0) return '$0';
@@ -62,9 +63,9 @@ export function formatCompactMetric(value, metric) {
 
 export function formatLegendValue(value, metric) {
   if (!Number.isFinite(value)) return '—';
-  if (metric === 'requestCount') return `${Math.round(value).toLocaleString('zh-CN')} 次`;
+  if (metric !== 'quota') return Math.round(value).toLocaleString('zh-CN') + (metric === 'requestCount' ? ' 次' : ' Token');
   if (value === 0) return '$0';
-  if (value < 0.01) return '$' + value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+  if (value < 0.01) return '$' + value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 9 });
   return '$' + value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
@@ -76,8 +77,9 @@ function quantile(sorted, p) {
 }
 
 export function createLevelScale(buckets, metric) {
+  const available = bucket => bucket?.complete && Number.isFinite(bucket[metric]);
   const positives = buckets
-    .filter(bucket => bucket.complete && Number.isFinite(bucket[metric]) && bucket[metric] > 0)
+    .filter(bucket => available(bucket) && bucket[metric] > 0)
     .map(bucket => bucket[metric])
     .sort((left, right) => left - right);
 
@@ -85,8 +87,7 @@ export function createLevelScale(buckets, metric) {
     return {
       thresholds: [],
       levelFor(bucket) {
-        if (!bucket?.complete) return -1;
-        return 0;
+        return available(bucket) ? 0 : -1;
       },
       legend: HEATMAP_PALETTE.map((color, level) => ({
         level,
@@ -103,9 +104,8 @@ export function createLevelScale(buckets, metric) {
     return {
       thresholds: [minPos],
       levelFor(bucket) {
-        if (!bucket?.complete) return -1;
-        const val = bucket[metric];
-        return Number.isFinite(val) && val > 0 ? 3 : 0;
+        if (!available(bucket)) return -1;
+        return bucket[metric] > 0 ? 3 : 0;
       },
       legend: HEATMAP_PALETTE.map((color, level) => ({
         level,
@@ -122,9 +122,9 @@ export function createLevelScale(buckets, metric) {
   return {
     thresholds: [t1, t2, t3],
     levelFor(bucket) {
-      if (!bucket?.complete) return -1;
+      if (!available(bucket)) return -1;
       const val = bucket[metric];
-      if (!Number.isFinite(val) || val <= 0) return 0;
+      if (val <= 0) return 0;
       if (val <= t1) return 1;
       if (val <= t2) return 2;
       if (val <= t3) return 3;
@@ -157,7 +157,7 @@ export function computeHeatmapStats(dailyBuckets, metric) {
   for (const bucket of complete) {
     if (bucket[metric] > 0 && (!peak || bucket[metric] > peak[metric])) peak = bucket;
   }
-  const hasIncomplete = (dailyBuckets || []).some(bucket => !bucket.complete);
+  const hasIncomplete = complete.length < totalDays;
   return { totalDays, completeDays: complete.length, activeDays, average, peak, hasIncomplete };
 }
 

@@ -91,13 +91,17 @@ export async function createUpdateService({ directory, currentVersion, currentRe
       }
     }
     const heartbeat = mode === 'docker' ? await readJson(path.join(directory, 'update-agent.json')) : null;
+    const hostManaged = heartbeat?.provider === 'sulmate-host';
+    const heartbeatAge = clock() - Date.parse(heartbeat?.updatedAt);
     const available = mode === 'native' || (mode === 'docker' && heartbeat?.ready === true &&
-      clock() - Date.parse(heartbeat.updatedAt) < 30000);
+      heartbeatAge >= 0 && heartbeatAge < 30000);
     const lastCheck = Date.parse(state.lastCheckedAt);
     return {
       currentVersion, currentRevision, mode, available,
       availabilityMessage: mode === 'development' ? '使用生产版 Node 服务启动后可在此安装更新。'
-        : mode === 'docker' && !available ? '请使用新版 docker-compose.yml 启动 updater 更新容器。' : '',
+        : hostManaged ? (available ? '宿主机将核对 GitHub 正式版并更新服务。验收失败时会回退，重启后请重新登录。'
+          : '宿主机更新程序暂时离线或正在等待项目锁，请稍后重试。')
+        : mode === 'docker' && !available ? '请检查宿主机更新程序或 Docker updater 容器是否已启动。' : '',
       settings: state.settings, latest: state.latest, lastCheckedAt: state.lastCheckedAt, error: state.error,
       hasUpdate: Boolean(state.latest && compareVersions(state.latest.version, currentVersion) > 0),
       checking: Boolean(checkPromise), busy: Boolean(job && updateBusyStates.includes(job.state)),

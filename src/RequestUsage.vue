@@ -20,8 +20,7 @@
           </div>
           <div class="usage-chart-controls">
             <el-radio-group v-model="activeMetric" size="small" aria-label="热力图指标">
-              <el-radio-button value="quota">消耗额度</el-radio-button>
-              <el-radio-button value="requestCount">请求次数</el-radio-button>
+              <el-radio-button v-for="(label, key) in metricLabels" :key="key" :value="key">{{ label }}</el-radio-button>
             </el-radio-group>
             <el-radio-group v-model="granularity" size="small" aria-label="热力图统计周期">
               <el-radio-button value="daily">每日</el-radio-button>
@@ -33,8 +32,8 @@
 
         <div class="usage-chart-summary">
           <div class="usage-range-total">
-            <strong>{{ activeMetric === 'quota' ? currency(statistics?.summary.range.quota) : count(statistics?.summary.range.requestCount) + ' 次' }}</strong>
-            <span>{{ activeMetric === 'quota' ? '范围消耗 · ' + count(statistics?.summary.range.requestCount) + ' 次请求' : '范围请求 · 消耗 ' + currency(statistics?.summary.range.quota) }}</span>
+            <strong>{{ metricValue(statistics?.summary.range) }}</strong>
+            <span>范围{{ metricLabels[activeMetric] }} · {{ secondaryValue(statistics?.summary.range) }}</span>
           </div>
           <div v-if="statistics" class="usage-heatmap-insights">
             <span class="usage-insight-pill">活跃 <strong>{{ heatmapStats.activeDays }}</strong> / {{ heatmapStats.totalDays }} 天</span>
@@ -45,6 +44,7 @@
           </div>
         </div>
 
+        <p v-if="hasPartialTokens" class="usage-coverage">部分站点或日期未提供{{ metricLabels[activeMetric] }}，仅汇总已返回的数值，缺失项显示为「—」。</p>
         <div ref="viewportElement" class="usage-chart-viewport" :class="{ 'is-scrollable': heatmapModel.scrollable }">
           <div v-if="heatmapModel.empty && !loading" class="usage-chart-empty">暂无该时间范围的统计数据</div>
           <div v-show="!heatmapModel.empty || loading" ref="chartElement" class="usage-chart" :style="chartStyle" role="img" :aria-label="chartDescription"></div>
@@ -72,11 +72,11 @@
       <aside class="usage-side-rail" v-loading="loading">
         <article class="usage-selected-card">
           <div class="usage-selected-top">
-            <span class="usage-selected-label"><el-icon><Calendar /></el-icon>指定日期消耗</span>
+            <span class="usage-selected-label"><el-icon><Calendar /></el-icon>指定日期{{ metricLabels[activeMetric] }}</span>
             <span class="usage-selected-chip">{{ selectedDate }}</span>
           </div>
-          <strong class="usage-selected-value">{{ currency(statistics?.summary.selected.quota) }}</strong>
-          <div class="usage-selected-sub">{{ count(statistics?.summary.selected.requestCount) }} 次消费请求</div>
+          <strong class="usage-selected-value">{{ metricValue(statistics?.summary.selected) }}</strong>
+          <div class="usage-selected-sub">{{ secondaryValue(statistics?.summary.selected) }}</div>
           <div class="usage-selected-actions">
             <el-date-picker
               :model-value="selectedDate"
@@ -94,18 +94,18 @@
 
         <article class="usage-periods-card">
           <div class="usage-periods-title">
-            <span>周期累计概览</span>
+            <span>周期累计 · {{ metricLabels[activeMetric] }}</span>
             <el-icon><Coin /></el-icon>
           </div>
           <div class="usage-period-list">
-            <div v-for="metricItem in metrics" :key="metricItem.key" class="usage-period-row" :class="{ 'is-today': metricItem.key === 'today' }">
+            <div v-for="period in periods" :key="period.key" class="usage-period-row" :class="{ 'is-today': period.key === 'today' }">
               <div class="usage-period-left">
-                <strong>{{ metricItem.label }}</strong>
-                <span>{{ metricItem.range }}</span>
+                <strong>{{ period.label }}</strong>
+                <span>{{ period.range }}</span>
               </div>
               <div class="usage-period-right">
-                <strong>{{ currency(statistics?.summary[metricItem.key]?.quota) }}</strong>
-                <span>{{ count(statistics?.summary[metricItem.key]?.requestCount) }} 次请求</span>
+                <strong>{{ metricValue(statistics?.summary[period.key]) }}</strong>
+                <span>{{ secondaryValue(statistics?.summary[period.key]) }}</span>
               </div>
             </div>
           </div>
@@ -115,20 +115,20 @@
 
     <el-card v-if="statistics?.accounts.length" class="table-card usage-accounts-card" shadow="never" v-loading="loading">
       <div class="table-topline">
-        <h2>账号消耗对比</h2>
+        <h2>账号消耗对比 · {{ metricLabels[activeMetric] }}</h2>
         <span>{{ statistics.accounts.length }} 个账号 · 点击行可下钻至单账号</span>
       </div>
       <el-table :data="statistics.accounts" stripe class="usage-account-table" @row-click="row => $emit('select-account', row.accountId)">
         <el-table-column prop="accountName" label="账号" min-width="140" show-overflow-tooltip />
-        <el-table-column label="今日" min-width="115" align="right"><template #default="{ row }">{{ currency(row.today.quota) }}</template></el-table-column>
-        <el-table-column label="本周" min-width="115" align="right"><template #default="{ row }">{{ currency(row.week.quota) }}</template></el-table-column>
-        <el-table-column label="本月" min-width="115" align="right"><template #default="{ row }">{{ currency(row.month.quota) }}</template></el-table-column>
-        <el-table-column :label="selectedDate" min-width="115" align="right"><template #default="{ row }">{{ currency(row.selected.quota) }}</template></el-table-column>
+        <el-table-column v-for="period in periods" :key="period.key" :label="period.label" min-width="135" align="right">
+          <template #default="{ row }">{{ metricValue(row[period.key]) }}</template>
+        </el-table-column>
+        <el-table-column :label="selectedDate" min-width="135" align="right"><template #default="{ row }">{{ metricValue(row.selected) }}</template></el-table-column>
         <el-table-column label="所选范围" min-width="155" align="right">
           <template #default="{ row }">
             <div class="usage-range-cell">
-              <strong class="usage-row-total">{{ currency(row.range.quota) }}</strong>
-              <span class="usage-mini-bar"><i :style="{ width: rangeSharePercent(row.range.quota) + '%' }"></i></span>
+              <strong class="usage-row-total">{{ metricValue(row.range) }}</strong>
+              <span class="usage-mini-bar"><i :style="{ width: rangeSharePercent(row.range[activeMetric]) + '%' }"></i></span>
             </div>
           </template>
         </el-table-column>
@@ -166,6 +166,7 @@ const props = defineProps({ statistics: Object, loading: Boolean, error: String,
 const emit = defineEmits(['update:selectedDate', 'view-day', 'select-account']);
 
 const granularity = ref('daily');
+const metricLabels = { quota: '消耗额度', requestCount: '请求次数', promptTokens: '输入 Token', completionTokens: '输出 Token' };
 const activeMetric = ref('quota');
 const viewportElement = ref(null);
 const chartElement = ref(null);
@@ -173,10 +174,10 @@ const containerWidth = ref(780);
 let chart;
 let observer;
 
-const metrics = computed(() => [
-  { key: 'today', label: '今日消耗', range: props.statistics?.today || '今天' },
-  { key: 'week', label: '本周消耗', range: props.statistics ? props.statistics.weekStart + ' 起' : '周一至今天' },
-  { key: 'month', label: '本月消耗', range: props.statistics?.today.slice(0, 7) || '本月' }
+const periods = computed(() => [
+  { key: 'today', label: '今日', range: props.statistics?.today || '今天' },
+  { key: 'week', label: '本周', range: props.statistics ? props.statistics.weekStart + ' 起' : '周一至今天' },
+  { key: 'month', label: '本月', range: props.statistics?.today.slice(0, 7) || '本月' }
 ]);
 
 const lastUpdated = computed(() => {
@@ -186,10 +187,11 @@ const lastUpdated = computed(() => {
 
 const currentBuckets = computed(() => props.statistics?.series?.[granularity.value] || []);
 const heatmapStats = computed(() => computeHeatmapStats(props.statistics?.series?.daily || [], activeMetric.value));
-const hasIncompleteInView = computed(() => currentBuckets.value.some(bucket => !bucket.complete));
+const hasIncompleteInView = computed(() => currentBuckets.value.some(bucket => !bucket.complete || !Number.isFinite(bucket[activeMetric.value])));
+const hasPartialTokens = computed(() => Object.values(props.statistics?.summary || {}).some(period => period[activeMetric.value + 'Partial']));
 
-const maxAccountRangeQuota = computed(() => {
-  const values = (props.statistics?.accounts || []).map(row => Number(row.range?.quota) || 0);
+const maxAccountRange = computed(() => {
+  const values = (props.statistics?.accounts || []).map(row => row.range[activeMetric.value] || 0);
   return Math.max(0, ...values);
 });
 
@@ -208,22 +210,31 @@ const chartStyle = computed(() => ({
 }));
 
 const chartDescription = computed(() => props.statistics
-  ? `${props.statistics.from} 至 ${props.statistics.to} 消耗热力图，额度消耗 ${currency(props.statistics.summary.range.quota)}，共 ${count(props.statistics.summary.range.requestCount)} 次请求`
+  ? `${props.statistics.from} 至 ${props.statistics.to} ${metricLabels[activeMetric.value]}热力图，合计 ${metricValue(props.statistics.summary.range)}`
   : '额度消耗热力图，等待数据');
 
 function rangeSharePercent(value) {
-  if (!Number.isFinite(value) || value <= 0 || maxAccountRangeQuota.value <= 0) return 0;
-  return Math.max(4, Math.round((value / maxAccountRangeQuota.value) * 100));
+  if (!Number.isFinite(value) || value <= 0 || maxAccountRange.value <= 0) return 0;
+  return Math.max(4, Math.round((value / maxAccountRange.value) * 100));
 }
 function currency(value) {
-  return Number.isFinite(value) ? '$' + value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 }) : '—';
+  return Number.isFinite(value) ? '$' + value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 9 }) : '—';
 }
 function count(value) {
   return Number.isFinite(value) ? value.toLocaleString('zh-CN') : '—';
 }
+function metricValue(period) {
+  const value = period?.[activeMetric.value];
+  if (activeMetric.value === 'quota') return currency(value);
+  if (!Number.isFinite(value)) return '—';
+  return count(value) + (activeMetric.value === 'requestCount' ? ' 次' : '');
+}
+function secondaryValue(period) {
+  return activeMetric.value === 'quota' ? count(period?.requestCount) + ' 次请求' : '消耗 ' + currency(period?.quota);
+}
 function formatAvgCount(value) {
   if (!Number.isFinite(value)) return '—';
-  return (value < 10 ? value.toFixed(1) : Math.round(value).toLocaleString('zh-CN')) + ' 次';
+  return (value < 10 ? value.toFixed(1) : Math.round(value).toLocaleString('zh-CN')) + (activeMetric.value === 'requestCount' ? ' 次' : ' Token');
 }
 function futureDate(value) {
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' });
@@ -231,7 +242,7 @@ function futureDate(value) {
   return date > today;
 }
 function accountComplete(row) {
-  return ['today', 'week', 'month', 'selected', 'range'].every(key => row[key].complete) &&
+  return ['today', 'week', 'month', 'selected', 'range'].every(key => row[key].complete && !row[key][activeMetric.value + 'Partial']) &&
     !props.statistics.issues.some(issue => issue.accountId === row.accountId);
 }
 
@@ -245,7 +256,7 @@ function formatTooltip(params) {
       ? `${bucket.date.slice(0, 7)}（${bucket.from.slice(5)} 至 ${bucket.to.slice(5)}）`
       : bucket.from === bucket.to ? bucket.from : `${bucket.from} 至 ${bucket.to}`;
 
-  const statusBadge = bucket.complete
+  const statusBadge = bucket.complete && !bucket[activeMetric.value + 'Partial']
     ? ''
     : '<span style="padding:1px 6px;border-radius:4px;background:#fef6e6;color:#b36b0c;font-size:11px;font-weight:500">部分数据</span>';
   const quotaText = bucket.complete ? currency(bucket.quota) : '部分数据';
@@ -325,7 +336,7 @@ function renderChart(scrollToLatest = false) {
       axisLabel: { interval: 0, color: '#6e7280', fontSize: 11, margin: 10 }
     },
     series: [{
-      name: activeMetric.value === 'quota' ? '消耗额度' : '请求次数',
+      name: metricLabels[activeMetric.value],
       type: 'heatmap',
       cursor: granularity.value === 'daily' ? 'pointer' : 'default',
       data: model.data,
@@ -386,6 +397,7 @@ onUnmounted(() => {
 .usage-chart-header p { margin: 5px 0 0; color: var(--muted); font-size: 11px; }
 .usage-chart-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .usage-chart-controls :deep(.el-radio-button__inner) { transition-duration: .1s; }
+.usage-coverage { margin: 0 0 10px; font-size: 12px; color: var(--amber); }
 
 .usage-chart-summary { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 12px 18px; margin: 18px 0 14px; }
 .usage-range-total { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; }
@@ -468,5 +480,6 @@ onUnmounted(() => {
   .usage-side-rail { grid-template-columns: minmax(0, 1fr); }
   .usage-chart-card :deep(.el-card__body) { padding: 18px 14px 16px; }
   .usage-chart-controls { width: 100%; justify-content: space-between; }
+  .usage-chart-controls :deep(.el-radio-button__inner) { padding-inline: 6px; }
 }
 </style>

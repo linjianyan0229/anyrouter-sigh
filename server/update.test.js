@@ -88,6 +88,46 @@ test('failed checks preserve the last release and unavailable agents prevent ins
   assert.equal((await service.status()).available, true);
 });
 
+test('host heartbeat enables manual and automatic panel jobs, and expires safely', async t => {
+  for (const kind of ['manual', 'automatic']) {
+    const directory = await temporary(t);
+    const currentRevision = 'b'.repeat(40);
+    let now = Date.parse('2026-12-05T01:00:00Z');
+    const service = await createUpdateService({ directory, mode: 'docker', currentVersion: '1.0.1',
+      currentRevision, clock: () => now, fetchRelease: async () => release() });
+    const agent = path.join(directory, 'update-agent.json');
+    const beat = { provider: 'sulmate-host', ready: true, updatedAt: new Date(now).toISOString() };
+    await writeJson(agent, beat);
+    const online = await service.status();
+    assert.equal(online.available, true);
+    assert.match(online.availabilityMessage, /宿主机/);
+    if (kind === 'manual') await service.start();
+    else {
+      await service.saveSettings({ automatic: true, intervalMinutes: 15 });
+      await service.tick();
+    }
+    const file = path.join(directory, 'update-job.json');
+    const job = await readJson(file);
+    assert.equal(job.state, 'queued');
+    assert.equal(job.kind, kind);
+    assert.equal(job.previousRevision, currentRevision);
+    assert.equal(job.previousVersion, '1.0.1');
+    assert.equal(job.release.tag, 'v1.0.2');
+    assert.equal(job.release.revision, revision);
+    assert.equal(job.release.image, 'ghcr.io/linjianyan0229/anyrouter-sigh:v1.0.2');
+    await writeJson(file, { ...job, state: 'rolled-back', message: '已恢复原版本' });
+    const restored = await service.status();
+    assert.equal(restored.busy, false);
+    assert.equal(restored.job.message, '已恢复原版本');
+    now += 30000;
+    assert.equal((await service.status()).available, false);
+    await assert.rejects(service.start(), /宿主机/);
+    await writeJson(agent, { ...beat, updatedAt: new Date(now + 60000).toISOString() });
+    assert.equal((await service.status()).available, false);
+    assert.equal((await readJson(file)).id, job.id);
+  }
+});
+
 function dockerFixture() {
   const old = { Id: 'old-container', Name: '/anyrouter-main', Config: { Image: 'old-image', Env: ['APP_SECRET=fixture', 'APP_REVISION=old'],
     Labels: { 'com.docker.compose.project': 'fixture', 'com.docker.compose.service': 'anyrouter' } },

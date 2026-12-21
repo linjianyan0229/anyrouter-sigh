@@ -82,6 +82,50 @@ test('concurrent requests reuse cached daily totals and forced refresh replaces 
   await service.waitForIdle();
 });
 
+test('Sub2API uses the usage scale at Beijing midnight with or without a dollar balance snapshot', async () => {
+  const midnight = Date.parse('2027-01-01T00:00:00.100+08:00');
+  const { service, account, calls } = fixture([], {
+    clock: () => midnight,
+    readTotals: async (current, range) => {
+      assert.equal(range.from, usageDateStart('2026-12-31'));
+      assert.equal(range.to, usageDateStart('2027-01-01'));
+      return { quotaPerUnit: 1e9, days: [] };
+    }
+  });
+  account.siteType = 'sub2api';
+  const [result] = await service.tick();
+  assert.equal(result.status, 'fulfilled');
+  assert.deepEqual(account.usageHistory.map(day => day.date), ['2026-12-31', '2027-01-01']);
+  assert.equal(account.usageHistory[1].quotaPerUnit, 1e9);
+  account.summaryCache = { user: { quotaPerUnit: 1 } };
+  await service.ensure(account, ['2027-01-01'], { force: true });
+  assert.equal(account.usageHistory[1].rawQuota, 0);
+  assert.equal(account.usageHistory[1].quotaPerUnit, 1e9);
+  assert.equal(calls(), 0);
+});
+
+test('token counts distinguish empty days from unavailable fields in per-account and mixed aggregates', () => {
+  const options = { from: '2026-12-01', to: '2026-12-05', date: '2026-12-02', now };
+  const accounts = ['anyrouter', 'sub2api'].map(siteType => ({
+    id: siteType, siteType, usageHistory: requiredUsageDates(options).map(date => ({
+      date, quotaPerUnit: 100, rawQuota: 0, requestCount: 0, promptTokens: 0, completionTokens: 0
+    }))
+  }));
+  const [any, sub] = accounts.map(account => account.usageHistory.find(row => row.date === options.date));
+  Object.assign(any, { requestCount: 1, promptTokens: null, completionTokens: null });
+  Object.assign(sub, { requestCount: 1, promptTokens: 24, completionTokens: 0 });
+  const result = buildUsageStatistics(accounts, options);
+  assert.equal(result.partial, false);
+  assert.equal(result.accounts[0].range.promptTokens, null);
+  assert.equal(result.accounts[0].range.promptTokensPartial, true);
+  assert.equal(result.accounts[1].range.promptTokens, 24);
+  assert.equal(result.accounts[1].range.completionTokens, 0);
+  assert.equal(result.summary.today.promptTokens, 0);
+  assert.equal(result.summary.range.promptTokens, 24);
+  assert.equal(result.series.weekly[0].promptTokensPartial, true);
+  assert.equal(result.series.monthly[0].completionTokensPartial, true);
+});
+
 test('usage snapshot detects missing and expired days without starting any collection', async () => {
   let time = now;
   const { service, account, calls } = fixture([], { clock: () => time });

@@ -119,7 +119,7 @@ export function createOriginRequestGate({ intervalMs = 1000, cooldownMs = defaul
   };
 }
 
-const upstreamGate = createOriginRequestGate();
+export const upstreamGate = createOriginRequestGate();
 
 function responseCookies(response) {
   if (typeof response.headers.getSetCookie === 'function') return response.headers.getSetCookie();

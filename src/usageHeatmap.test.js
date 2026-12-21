@@ -6,6 +6,7 @@ import {
   computeHeatmapStats,
   createLevelScale,
   formatCompactMetric,
+  formatLegendValue,
   mondayOf,
   weekdayIndex
 } from './usageHeatmap.js';
@@ -135,4 +136,26 @@ test('computeHeatmapStats and formatCompactMetric summarize activity and peaks a
   assert.equal(formatCompactMetric(0.003, 'quota'), '<$0.01');
   assert.equal(formatCompactMetric(4.25, 'quota'), '$4.25');
   assert.equal(formatCompactMetric(1500, 'requestCount'), '1.5k');
+});
+
+test('token heatmaps distinguish zero and unavailable counts and keep USD out of token labels', () => {
+  const buckets = makeDailyBuckets('2026-12-01', 3, index => ({
+    promptTokens: [null, 0, 265][index], completionTokens: [null, 0, 1041][index]
+  }));
+  for (const metric of ['promptTokens', 'completionTokens']) {
+    for (const granularity of ['daily', 'weekly', 'monthly']) {
+      const model = buildHeatmapModel({ buckets, granularity, metric });
+      assert.deepEqual(model.data.map(item => item.level), [-1, 0, 3]);
+      assert.match(model.scale.legend[3].hint, /Token/);
+      assert.doesNotMatch(model.scale.legend[3].hint, /[$次]/);
+    }
+    const stats = computeHeatmapStats(buckets, metric);
+    assert.equal(stats.completeDays, 2);
+    assert.equal(stats.hasIncomplete, true);
+    assert.equal(stats.average, buckets[2][metric] / 2);
+    assert.equal(stats.peak.date, '2026-12-03');
+  }
+  assert.equal(formatCompactMetric(265, 'promptTokens'), '265');
+  assert.equal(formatCompactMetric(150000000, 'completionTokens'), '1.5亿');
+  assert.equal(formatLegendValue(1e-9, 'quota'), '$0.000000001');
 });

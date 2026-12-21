@@ -23,7 +23,9 @@ export function validateCheckinSchedule(value) {
 
 export function checkinDisplay(account, date = checkinClock().date) {
   const saved = account.checkinHistory?.find(record => record.date === date);
-  const upstream = account.summaryCache?.checkin?.records?.find(record => record.date === date);
+  const checkin = account.summaryCache?.checkin;
+  const upstream = checkin?.records?.find(record => record.date === date) ||
+    (checkin?.todayRecord?.date === date ? checkin.todayRecord : null);
   return {
     date, status: 'waiting', reward: null, balanceBefore: null, balanceAfter: null,
     ...saved,

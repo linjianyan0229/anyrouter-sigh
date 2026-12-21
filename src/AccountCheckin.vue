@@ -5,7 +5,7 @@
         <span class="account-monogram">{{ account.name.slice(0, 1).toUpperCase() }}</span>
         <div>
           <h3>{{ account.name }}</h3>
-          <p>ID {{ account.userId || '—' }}</p>
+          <p><template v-if="account.siteType === 'sub2api'">Sub2API · </template>ID {{ account.userId || '—' }}</p>
         </div>
       </div>
       <el-tag :type="confirmed ? 'success' : result.status === 'failed' ? 'danger' : 'info'" effect="light" round>
@@ -76,7 +76,7 @@ const statusText = computed(() => {
 });
 function currency(value) {
   return typeof value === 'number' && Number.isFinite(value)
-    ? '$' + value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 }) : '—';
+    ? '$' + value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: props.account.siteType === 'sub2api' ? 8 : 6 }) : '—';
 }
 function formatTime(value) {
   return new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });

@@ -7,12 +7,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { createVaultStore, parseCookieHeader } from './store.js';
+import { createVaultStore } from './store.js';
+import { accountFromInput, credentialError, sameCredentials, verificationCookieNames } from './accounts.js';
+import { readSub2ApiLogs, readSub2ApiSummary, readSub2ApiUsageTotals, submitSub2ApiCheckin } from './sub2api.js';
 import { createReadCache, createSummaryReader, summarySnapshot } from './cache.js';
 import { requestJson, UpstreamError, upstreamDiagnostic, createOriginRequestGate } from './upstream.js';
 import { aggregateSummaries, mergeAccountLogs } from './data.js';
-import { checkinClock, createCheckinService, normalizeCheckinSchedule, validateCheckinSchedule, checkinDisplay, nextCheckinAt } from './checkin.js';
-import { createUsageService, buildUsageStatistics, requiredUsageDates, usageDateStart } from './usage.js';
+import { checkinClock, createCheckinService, normalizeCheckinSchedule, checkinDisplay, nextCheckinAt } from './checkin.js';
+import { createUsageService, buildUsageStatistics, requiredUsageDates, supportsUsage, usageDateStart } from './usage.js';
 import { createUpdateService, compareVersions } from './update.js';
 import { launchNativeUpdater } from './native-updater.js';
 
@@ -87,13 +89,14 @@ const accountAuth = new Map();
 const readDashboardSummary = createSummaryReader(readAccountSummary);
 const readScale = createReadCache({ ttlMs: 30 * 60 * 1000 });
 const logReaders = new WeakMap();
-const verificationCookieNames = ['acw_sc__v2', 'acw_tc', 'cdn_sec_tc'];
 let vaultWrites = Promise.resolve();
 const checkinService = createCheckinService({
   getAccounts: () => vaultState.accounts,
   getAccount: accountById,
   readSummary: readAccountSummary,
-  submit: account => authorizedRequest(account, '/api/user/checkin', account.userId, { method: 'POST', body: {} }),
+  submit: account => account.siteType === 'sub2api'
+    ? submitSub2ApiCheckin(account, sub2ApiHelpers(account))
+    : authorizedRequest(account, '/api/user/checkin', account.userId, { method: 'POST', body: {} }),
   saveRecord: persistCheckinRecord
 });
 const usageService = createUsageService({
@@ -134,7 +137,7 @@ function activeAccount() {
 
 function requireAccount(accountId = vaultState.activeAccountId) {
   const account = accountById(accountId);
-  if (!account) throw new UpstreamError('请先添加 AnyRouter 账号', 400, 'ACCOUNT_REQUIRED');
+  if (!account) throw new UpstreamError('请先添加账号', 400, 'ACCOUNT_REQUIRED');
   return account;
 }
 
@@ -142,45 +145,38 @@ function selectedAccounts(accountId) {
   return accountId ? [requireAccount(String(accountId))] : [...vaultState.accounts];
 }
 
-function credentialError(account) {
-  if (account.personalToken && account.userId) return '';
-  if (account.cookies?.new_api_refresh) return '';
-  if (!account.userId && !account.personalToken) return '请补充用户 ID 和个人访问令牌';
-  return account.userId ? '请补充个人访问令牌' : '请补充用户 ID';
-}
-
-function applyVerificationCookies(existing, fields) {
-  if (fields === undefined) return existing;
-  if (!fields || typeof fields !== 'object' || Array.isArray(fields)) throw new Error('验证 Cookie 字段无效');
-  const cookies = { ...existing };
-  for (const [name, value] of Object.entries(fields)) {
-    if (!verificationCookieNames.includes(name) || typeof value !== 'string' || value.length > 8192) {
-      throw new Error('验证 Cookie 字段无效');
-    }
-    if (!value.trim()) continue;
-    const parsed = parseCookieHeader(`${name}=${value.trim()}`);
-    if (Object.keys(parsed).length !== 1 || parsed[name] !== value.trim()) throw new Error(`${name} 只填写字段值`);
-    cookies[name] = parsed[name];
-  }
-  return cookies;
-}
-
 function authState(accountId) {
   if (!accountAuth.has(accountId)) accountAuth.set(accountId, { token: '', expiresAt: 0, refreshPromise: null });
   return accountAuth.get(accountId);
 }
 
+function sub2ApiHelpers(account) {
+  return {
+    gate, authState: authState(account.id), persistVault: persistMutableAccount,
+    isCurrent: expected => sameCredentials(accountById(expected.id), expected)
+  };
+}
+
+function publicCredentials(account) {
+  const expiresAt = account?.siteType === 'sub2api' ? account.tokenExpiresAt : account && authState(account.id).expiresAt;
+  return {
+    siteType: account?.siteType || 'anyrouter',
+    origin: account?.origin || 'https://anyrouter.top',
+    userId: account?.userId || '',
+    hasCookies: Object.keys(account?.cookies || {}).length > 0,
+    hasRefreshCookie: Boolean(account?.cookies?.new_api_refresh),
+    hasPersonalToken: Boolean(account?.personalToken),
+    hasAuthToken: Boolean(account?.authToken),
+    hasRefreshToken: Boolean(account?.refreshToken),
+    accessTokenExpiresAt: expiresAt ? new Date(expiresAt).toISOString() : null
+  };
+}
+
 function safeAccount(account) {
-  const auth = authState(account.id);
   return {
     id: account.id,
     name: account.name,
-    origin: account.origin,
-    userId: account.userId,
-    hasCookies: Object.keys(account.cookies || {}).length > 0,
-    hasRefreshCookie: Boolean(account.cookies?.new_api_refresh),
-    hasPersonalToken: Boolean(account.personalToken),
-    accessTokenExpiresAt: auth.expiresAt ? new Date(auth.expiresAt).toISOString() : null,
+    ...publicCredentials(account),
     summary: account.summaryCache || null,
     verificationCookies: Object.fromEntries(verificationCookieNames.map(name => [name, Boolean(account.cookies?.[name])])),
     cookiesUpdatedAt: account.cookiesUpdatedAt || null,
@@ -194,15 +190,7 @@ function safeAccount(account) {
 }
 
 function safeSettings(account = activeAccount()) {
-  return {
-    accountId: account?.id || '',
-    origin: account?.origin || 'https://anyrouter.top',
-    userId: account?.userId || '',
-    hasCookies: Object.keys(account?.cookies || {}).length > 0,
-    hasRefreshCookie: Boolean(account?.cookies?.new_api_refresh),
-    hasPersonalToken: Boolean(account?.personalToken),
-    accessTokenExpiresAt: account ? (authState(account.id).expiresAt ? new Date(authState(account.id).expiresAt).toISOString() : null) : null
-  };
+  return { accountId: account?.id || '', ...publicCredentials(account) };
 }
 
 async function persistMutableAccount(account) {
@@ -215,32 +203,44 @@ async function persistMutableAccount(account) {
   return operation;
 }
 
-async function persistUpdatedAccount(nextAccount, expectedAccount, { preserveCookies = false, preserveSummary = false } = {}) {
+async function persistUpdatedAccount(input, expectedAccount) {
+  // An access-only edit keeps the refresh token. Let an outstanding rotation finish
+  // before reading that token, without blocking its own write to the vault.
+  if (expectedAccount.siteType === 'sub2api' && expectedAccount.refreshToken && (input.authToken || input.clearAuthToken)) {
+    const requested = accountFromInput(input, expectedAccount);
+    if (!sameCredentials(requested, expectedAccount) && requested.refreshToken === expectedAccount.refreshToken) {
+      const auth = authState(expectedAccount.id);
+      if (auth.editingAccess) throw new UpstreamError('账号凭据正在更新，请重新保存', 409, 'CREDENTIALS_CHANGED');
+      auth.editingAccess = true;
+      try {
+        if (auth.refreshPromise) await auth.refreshPromise.catch(() => {});
+        return await writeUpdatedAccount({ ...input, refreshToken: '' }, expectedAccount);
+      } finally { auth.editingAccess = false; }
+    }
+  }
+  return writeUpdatedAccount(input, expectedAccount);
+}
+
+function writeUpdatedAccount(input, expectedAccount) {
   const operation = vaultWrites.then(async () => {
     const current = accountById(expectedAccount.id);
-    if (current !== expectedAccount) return false;
-    if (nextAccount.origin === current.origin && nextAccount.userId === current.userId) {
-      nextAccount.checkinHistory = current.checkinHistory || [];
-      nextAccount.usageHistory = current.usageHistory || [];
-      nextAccount.usageUpdatedAt = current.usageUpdatedAt;
-    }
-    if (preserveCookies) {
-      nextAccount.cookies = current.cookies;
-      nextAccount.cookiesUpdatedAt = current.cookiesUpdatedAt;
-    }
-    if (preserveSummary) {
-      nextAccount.summaryCache = current.summaryCache;
-      nextAccount.lastSyncError = current.lastSyncError;
-      nextAccount.lastSyncDiagnostic = current.lastSyncDiagnostic;
-      nextAccount.lastSyncFailedAt = current.lastSyncFailedAt;
-    }
+    if (current !== expectedAccount) throw new UpstreamError('账号凭据已被另一项操作更新，请重新保存', 409, 'CREDENTIALS_CHANGED');
+    // Resolve blank fields against the latest tokens and user ID inside the write queue.
+    const nextAccount = accountFromInput(input, current);
     const nextState = {
       ...vaultState,
-      accounts: vaultState.accounts.map(account => account.id === nextAccount.id ? nextAccount : account)
+      accounts: vaultState.accounts.map(account => account === current ? nextAccount : account)
     };
     await vaultStore.write(nextState);
+    if (sameCredentials(current, nextAccount)) {
+      // Keep in-flight reads, refreshes and check-ins attached to the live account.
+      current.name = nextAccount.name;
+      current.checkinSchedule = nextAccount.checkinSchedule;
+      return current;
+    }
     vaultState = nextState;
-    return true;
+    accountAuth.delete(current.id);
+    return nextAccount;
   });
   vaultWrites = operation.then(() => undefined, () => undefined);
   return operation;
@@ -249,8 +249,7 @@ async function persistUpdatedAccount(nextAccount, expectedAccount, { preserveCoo
 async function persistCheckinRecord(expectedAccount, record) {
   const operation = vaultWrites.then(async () => {
     const current = accountById(expectedAccount.id);
-    if (!current || current.origin !== expectedAccount.origin || current.userId !== expectedAccount.userId ||
-      current.personalToken !== expectedAccount.personalToken) return false;
+    if (!sameCredentials(current, expectedAccount)) return false;
     const history = (current.checkinHistory || []).filter(item => item.date !== record.date);
     current.checkinHistory = [...history, { ...record }].sort((left, right) => right.date.localeCompare(left.date));
     await vaultStore.write(vaultState);
@@ -304,16 +303,6 @@ function requireSession(request, response, next) {
     return response.status(401).json({ error: '管理会话已失效，请重新登录', code: 'LOCAL_SESSION_REQUIRED' });
   }
   next();
-}
-
-function validateOrigin(value) {
-  try {
-    const url = new URL(value);
-    if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw new Error();
-    return url.origin;
-  } catch {
-    throw new Error('站点地址需要是完整的 HTTPS 域名，例如 https://anyrouter.top');
-  }
 }
 
 function parseTokenExpiry(data) {
@@ -481,7 +470,9 @@ app.post('/api/login', (request, response) => {
 app.post('/api/logout', requireSession, (request, response) => {
   sessions.delete(hash(readSessionCookie(request)));
   response.setHeader('Set-Cookie', `${sessionCookieName}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
-  accountAuth.clear();
+  for (const account of vaultState.accounts) {
+    if (account.siteType !== 'sub2api') accountAuth.delete(account.id);
+  }
   response.json({ authenticated: false });
 });
 
@@ -491,28 +482,7 @@ app.get('/api/accounts', requireSession, (request, response) => {
 
 app.post('/api/accounts', requireSession, async (request, response, next) => {
   try {
-    const input = request.body || {};
-    const origin = validateOrigin(input.origin || 'https://anyrouter.top');
-    const name = String(input.name || '').trim().slice(0, 60) || new URL(origin).hostname;
-    if (input.cookieText !== undefined && typeof input.cookieText !== 'string') throw new Error('Cookie 格式无效');
-    if (input.personalToken !== undefined && typeof input.personalToken !== 'string') throw new Error('个人令牌格式无效');
-    const cookies = applyVerificationCookies(
-      typeof input.cookieText === 'string' && input.cookieText.trim() ? parseCookieHeader(input.cookieText) : {},
-      input.verificationCookies
-    );
-    const personalToken = typeof input.personalToken === 'string' ? input.personalToken.trim() : '';
-    const userId = String(input.userId || '').trim();
-    if (!personalToken || personalToken.length > 8000 || /[\r\n]/.test(personalToken)) throw new Error('请填写有效的个人访问令牌');
-    if (!userId) throw new Error('请填写用户 ID');
-    if (userId && !/^\d{1,20}$/.test(userId)) throw new Error('用户 ID 只能填写数字');
-
-    const account = {
-      id: randomBytes(16).toString('hex'), name, origin, cookies, personalToken, userId,
-      checkinSchedule: input.checkinSchedule === undefined ? normalizeCheckinSchedule() : validateCheckinSchedule(input.checkinSchedule),
-      checkinHistory: [],
-      summaryCache: null, lastSyncError: '',
-      cookiesUpdatedAt: Object.keys(cookies).length ? new Date().toISOString() : null
-    };
+    const account = accountFromInput(request.body || {});
     const currentState = vaultState;
     const nextState = {
       ...currentState,
@@ -542,57 +512,7 @@ app.put('/api/accounts/active', requireSession, async (request, response, next) 
 async function updateAccount(request, response, next) {
   try {
     const existing = requireAccount(request.params.accountId || vaultState.activeAccountId);
-    const input = request.body || {};
-    const origin = validateOrigin(input.origin || existing.origin);
-    const originChanged = origin !== existing.origin;
-    const name = String(input.name || existing.name || '').trim().slice(0, 60) || new URL(origin).hostname;
-    const nextAccount = {
-      ...existing,
-      name,
-      origin,
-      cookies: originChanged ? {} : { ...existing.cookies },
-      personalToken: originChanged ? '' : existing.personalToken,
-      userId: originChanged ? '' : existing.userId,
-      ...(originChanged ? { summaryCache: null, cookiesUpdatedAt: null } : {})
-    };
-    if (typeof input.cookieText !== 'string' && input.cookieText !== undefined) throw new Error('Cookie 格式无效');
-    if (input.cookieText?.trim()) nextAccount.cookies = parseCookieHeader(input.cookieText);
-    if (input.clearCookies === true) nextAccount.cookies = {};
-    if (input.clearVerificationCookies === true) {
-      for (const name of verificationCookieNames) delete nextAccount.cookies[name];
-    }
-    nextAccount.cookies = applyVerificationCookies(nextAccount.cookies, input.verificationCookies);
-    if (typeof input.personalToken !== 'string' && input.personalToken !== undefined) throw new Error('个人令牌格式无效');
-    if (input.personalToken?.trim()) nextAccount.personalToken = input.personalToken.trim();
-    if (nextAccount.personalToken.length > 8000 || /[\r\n]/.test(nextAccount.personalToken)) throw new Error('个人令牌格式无效');
-    if (input.clearPersonalToken === true) nextAccount.personalToken = '';
-    if (input.userId !== undefined) {
-      const userId = String(input.userId || '').trim();
-      if (userId && !/^\d{1,20}$/.test(userId)) throw new Error('用户 ID 只能填写数字');
-      nextAccount.userId = userId;
-    }
-    if (input.checkinSchedule !== undefined) nextAccount.checkinSchedule = validateCheckinSchedule(input.checkinSchedule);
-    if (originChanged || nextAccount.userId !== existing.userId) {
-      nextAccount.checkinHistory = [];
-      nextAccount.usageHistory = [];
-      nextAccount.usageUpdatedAt = null;
-    }
-    const credentialsChanged = originChanged || JSON.stringify(nextAccount.cookies) !== JSON.stringify(existing.cookies) ||
-      nextAccount.personalToken !== existing.personalToken || nextAccount.userId !== existing.userId;
-    if (nextAccount.personalToken && !nextAccount.userId) throw new Error('请填写与个人访问令牌对应的用户 ID');
-    if (credentialsChanged) {
-      nextAccount.summaryCache = null;
-      nextAccount.lastSyncError = '';
-      nextAccount.lastSyncDiagnostic = null;
-      nextAccount.lastSyncFailedAt = null;
-      nextAccount.cookiesUpdatedAt = Object.keys(nextAccount.cookies).length ? new Date().toISOString() : null;
-    }
-    const preserveCookies = !originChanged && !input.cookieText?.trim() && !input.clearCookies && !input.clearVerificationCookies &&
-      !Object.values(input.verificationCookies || {}).some(value => value.trim());
-    if (!await persistUpdatedAccount(nextAccount, existing, { preserveCookies, preserveSummary: !credentialsChanged })) {
-      throw new UpstreamError('账号凭据已被另一项操作更新，请重新保存', 409, 'CREDENTIALS_CHANGED');
-    }
-    if (credentialsChanged) accountAuth.delete(existing.id);
+    const nextAccount = await persistUpdatedAccount(request.body || {}, existing);
     response.json(request.params.accountId
       ? { account: safeAccount(nextAccount), activeAccountId: vaultState.activeAccountId }
       : safeSettings(nextAccount));
@@ -631,54 +551,61 @@ function siteScale(account) {
   });
 }
 
+async function readAnyRouterSummary(account, month) {
+  const [statusResult, profile] = await Promise.all([
+    siteScale(account).then(scale => ({ scale }), error => ({ error })),
+    readProfile(account)
+  ]);
+  const scaleValue = Number(statusResult.scale || account.summaryCache?.user?.quotaPerUnit);
+  const scale = Number.isFinite(scaleValue) && scaleValue > 0 ? scaleValue : null;
+  let checkin;
+  try {
+    const { result: checkinResult } = await authorizedRequest(account,
+      `/api/user/checkin?month=${encodeURIComponent(month)}`,
+      profile.userId
+    );
+    checkin = checkinProjection(checkinResult, month, scale);
+    checkin.records = checkin.records.map(record => ({ ...checkinDisplay(account, record.date), ...record, status: 'confirmed' }));
+  } catch (error) {
+    // A rate limit partway through a read must not replace a complete snapshot with empty records.
+    if (error.code === 'UPSTREAM_RATE_LIMITED' && account.summaryCache?.checkin?.available) throw error;
+    checkin = { available: false, error: error.message, diagnostic: upstreamDiagnostic(error), month, records: [] };
+  }
+  if (profile.vaultReference !== accountById(account.id)) throw new UpstreamError('账号凭据已更新，请重新读取数据', 409, 'CREDENTIALS_CHANGED');
+
+  const user = profile.user;
+  const result = {
+    accountId: account.id,
+    fetchedAt: new Date().toISOString(),
+    authSource: profile.auth.source,
+    user: {
+      id: profile.userId,
+      username: String(user.username || user.display_name || ''),
+      group: String(user.group || user.group_name || ''),
+      status: user.status ?? null,
+      quota: amount(user.quota, scale),
+      usedQuota: amount(user.used_quota, scale),
+      requestCount: Number.isFinite(Number(user.request_count)) ? Number(user.request_count) : null,
+      quotaPerUnit: scale
+    },
+    checkin,
+    settings: safeSettings(account),
+    ...(statusResult?.error ? { warning: statusResult.error.message } : {})
+  };
+  result.diagnostic = upstreamDiagnostic(statusResult?.error) || checkin.diagnostic || null;
+  return result;
+}
+
 async function readAccountSummary(account, month) {
   try {
     const missing = credentialError(account);
     if (missing) throw new UpstreamError(missing, 400, 'CREDENTIALS_REQUIRED');
-    const [statusResult, profile] = await Promise.all([
-      siteScale(account).then(scale => ({ scale }), error => ({ error })),
-      readProfile(account)
-    ]);
-    const scaleValue = Number(statusResult.scale || account.summaryCache?.user?.quotaPerUnit);
-    const scale = Number.isFinite(scaleValue) && scaleValue > 0 ? scaleValue : null;
-    let checkin;
-    try {
-      const { result: checkinResult } = await authorizedRequest(account,
-        `/api/user/checkin?month=${encodeURIComponent(month)}`,
-        profile.userId
-      );
-      checkin = checkinProjection(checkinResult, month, scale);
-      checkin.records = checkin.records.map(record => ({ ...checkinDisplay(account, record.date), ...record, status: 'confirmed' }));
-    } catch (error) {
-      // A rate limit partway through a read must not replace a complete snapshot with empty records.
-      if (error.code === 'UPSTREAM_RATE_LIMITED' && account.summaryCache?.checkin?.available) throw error;
-      checkin = { available: false, error: error.message, diagnostic: upstreamDiagnostic(error), month, records: [] };
-    }
-    if (profile.vaultReference !== accountById(account.id)) throw new UpstreamError('账号凭据已更新，请重新读取数据', 409, 'CREDENTIALS_CHANGED');
-
-    const user = profile.user;
-    const result = {
-      accountId: account.id,
-      fetchedAt: new Date().toISOString(),
-      authSource: profile.auth.source,
-      user: {
-        id: profile.userId,
-        username: String(user.username || user.display_name || ''),
-        group: String(user.group || user.group_name || ''),
-        status: user.status ?? null,
-        quota: amount(user.quota, scale),
-        usedQuota: amount(user.used_quota, scale),
-        requestCount: Number.isFinite(Number(user.request_count)) ? Number(user.request_count) : null,
-        quotaPerUnit: scale
-      },
-      checkin,
-      settings: safeSettings(account),
-      ...(statusResult?.error ? { warning: statusResult.error.message } : {})
-    };
-    result.diagnostic = upstreamDiagnostic(statusResult?.error) || checkin.diagnostic || null;
+    const result = account.siteType === 'sub2api'
+      ? await readSub2ApiSummary(account, month, sub2ApiHelpers(account))
+      : await readAnyRouterSummary(account, month);
     account.summaryCache = result;
-    account.lastSyncError = result.warning || checkin.error || '';
-    account.lastSyncDiagnostic = result.diagnostic;
+    account.lastSyncError = result.warning || result.checkin.error || '';
+    account.lastSyncDiagnostic = result.diagnostic || null;
     account.lastSyncFailedAt = null;
     if (!await persistMutableAccount(account)) throw new UpstreamError('账号凭据已更新，请重新读取数据', 409, 'CREDENTIALS_CHANGED');
     return result;
@@ -693,9 +620,11 @@ async function readAccountSummary(account, month) {
   }
 }
 
-async function readAccountLogs(account, { page, pageSize, from, to, quotaPerUnit }) {
+async function readAccountLogs(account, options) {
     const missing = credentialError(account);
     if (missing) throw new UpstreamError(missing, 400, 'CREDENTIALS_REQUIRED');
+    if (account.siteType === 'sub2api') return readSub2ApiLogs(account, options, sub2ApiHelpers(account));
+    const { page, pageSize, from, to, quotaPerUnit } = options;
     const params = new URLSearchParams({
       p: String(page),
       page_size: String(pageSize),
@@ -738,7 +667,10 @@ async function readAccountLogs(account, { page, pageSize, from, to, quotaPerUnit
     };
 }
 
-async function readAccountUsageTotals(account, { from, to }, firstPage) {
+async function readAccountUsageTotals(account, range, firstPage) {
+  // Sub2API trends cover whole Beijing days. Its logs cannot be pinned to a second for validation.
+  if (account.siteType === 'sub2api') return readSub2ApiUsageTotals(account, range, sub2ApiHelpers(account));
+  const { from, to } = range;
   const params = new URLSearchParams({
     start_timestamp: String(Math.ceil(from / 1000)), end_timestamp: String(Math.floor((to - 1) / 1000))
   });
@@ -783,7 +715,7 @@ async function readSummarySelection(accountId, month, mode = 'auto') {
       return { account, error: error.message, diagnostic: upstreamDiagnostic(error), cause: error };
     }
   }));
-  if (accounts.some(account => accountById(account.id) !== account)) {
+  if (accounts.some(account => !sameCredentials(accountById(account.id), account))) {
     throw new UpstreamError('账号列表或凭据已更新，请重新读取', 409, 'CREDENTIALS_CHANGED');
   }
   if (accountId && results[0].cause) throw results[0].cause;
@@ -806,8 +738,6 @@ app.get('/api/data/summary', requireSession, async (request, response, next) => 
 app.post('/api/refresh', requireSession, async (request, response, next) => {
   try {
     const accountId = request.body?.accountId;
-    // Each API request updates response cookies and renews recognized verification cookies.
-    // Session-only legacy accounts obtain their short-lived token through getApiToken.
     response.json(await readSummarySelection(accountId, monthValue(request.body?.month), 'force'));
   } catch (error) {
     next(error);
@@ -826,7 +756,7 @@ app.post('/api/accounts/:accountId/checkin', requireSession, async (request, res
 
 app.get('/api/data/logs', requireSession, async (request, response, next) => {
   try {
-    const accounts = selectedAccounts(request.query.accountId);
+    const accounts = selectedAccounts(request.query.accountId).filter(supportsUsage);
     const page = Number(request.query.page || 1);
     const pageSize = Number(request.query.pageSize || 50);
     const from = Date.parse(request.query.from);
@@ -846,7 +776,7 @@ app.get('/api/data/logs', requireSession, async (request, response, next) => {
     const result = request.query.accountId
       ? await readPage(accounts[0], page, pageSize)
       : await mergeAccountLogs(accounts, { page, pageSize }, readPage);
-    if (accounts.some(account => accountById(account.id) !== account)) {
+    if (accounts.some(account => !sameCredentials(accountById(account.id), account))) {
       throw new UpstreamError('账号列表或凭据已更新，请重新读取', 409, 'CREDENTIALS_CHANGED');
     }
     response.json(result);
@@ -857,7 +787,7 @@ app.get('/api/data/logs', requireSession, async (request, response, next) => {
 
 app.get('/api/data/usage', requireSession, async (request, response, next) => {
   try {
-    const accounts = selectedAccounts(request.query.accountId);
+    const accounts = selectedAccounts(request.query.accountId).filter(supportsUsage);
     const now = Date.now();
     const options = { from: String(request.query.from || ''), to: String(request.query.to || ''),
       date: String(request.query.date || ''), now };
@@ -871,7 +801,7 @@ app.get('/api/data/usage', requireSession, async (request, response, next) => {
     }
     const results = await Promise.allSettled(accounts.map(account =>
       usageService.ensure(account, dates, { force: request.query.refresh === 'true' })));
-    if (accounts.some(account => accountById(account.id) !== account)) {
+    if (accounts.some(account => !sameCredentials(accountById(account.id), account))) {
       throw new UpstreamError('账号列表或凭据已更新，请重新读取统计', 409, 'CREDENTIALS_CHANGED');
     }
     const issues = results.flatMap((result, index) => result.status === 'rejected' ? [{
@@ -920,6 +850,7 @@ if (process.env.NODE_ENV === 'production') {
 
 app.use((error, request, response, next) => {
   if (response.headersSent) return next(error);
+  if (error.type === 'entity.parse.failed') return response.status(400).json({ error: '请求 JSON 格式无效', code: 'INVALID_JSON' });
   const status = Number.isInteger(error.status) ? error.status : 400;
   const diagnostic = upstreamDiagnostic(error);
   if (diagnostic?.retryAt) response.setHeader('Retry-After', String(Math.max(0, Math.ceil((Date.parse(diagnostic.retryAt) - Date.now()) / 1000))));

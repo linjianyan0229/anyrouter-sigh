@@ -9,6 +9,12 @@ function normalizeVault(value) {
   if (Array.isArray(value?.accounts)) {
     const accounts = value.accounts.map(account => ({
       ...account,
+      siteType: account.siteType === 'sub2api' ? 'sub2api' : 'anyrouter',
+      authToken: typeof account.authToken === 'string' ? account.authToken : '',
+      refreshToken: typeof account.refreshToken === 'string' ? account.refreshToken : '',
+      tokenExpiresAt: Number.isFinite(account.tokenExpiresAt) && Math.abs(account.tokenExpiresAt) <= 8640000000000000
+        ? account.tokenExpiresAt : null,
+      credentialsVersion: Number.isSafeInteger(account.credentialsVersion) && account.credentialsVersion >= 0 ? account.credentialsVersion : 0,
       cookies: account.cookies && typeof account.cookies === 'object' ? account.cookies : {},
       personalToken: typeof account.personalToken === 'string' ? account.personalToken : '',
       userId: account.userId == null ? '' : String(account.userId),
@@ -23,8 +29,7 @@ function normalizeVault(value) {
   }
 
   if (value && typeof value === 'object' && (value.origin || value.cookies || value.personalToken || value.userId)) {
-    return {
-      version: 2,
+    return normalizeVault({
       activeAccountId: 'default',
       accounts: [{
         id: 'default',
@@ -34,7 +39,7 @@ function normalizeVault(value) {
         personalToken: typeof value.personalToken === 'string' ? value.personalToken : '',
         userId: value.userId == null ? '' : String(value.userId)
       }]
-    };
+    });
   }
 
   return { version: 2, activeAccountId: '', accounts: [] };

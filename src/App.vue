@@ -213,8 +213,8 @@
                 <div class="welcome-hero-left">
                   <div class="welcome-hero-icon"><el-icon><Connection /></el-icon></div>
                   <div>
-                    <h2>连接你的第一个 AnyRouter 账号</h2>
-                    <p>配置站点地址、用户 ID 和个人访问令牌后，系统会自动汇总可用额度、请求热力图与每日签到奖励。</p>
+                    <h2>连接你的第一个账号</h2>
+                    <p>添加 AnyRouter / New-API 或 Sub2API 账号，统一查看可用余额和每日签到奖励。</p>
                   </div>
                 </div>
                 <el-button type="primary" size="large" @click="openSettings">配置账号<el-icon class="el-icon--right"><ArrowRight /></el-icon></el-button>
@@ -237,7 +237,7 @@
                       </span>
 
                       <span v-if="activeAccountId" class="hero-auth-badge">
-                        {{ summary.authSource === 'personal' ? '个人令牌' : '会话认证' }}
+                        {{ authLabel(summary.authSource) }}
                       </span>
                       <span v-else-if="summary.stale" class="hero-auth-badge is-warn">历史快照</span>
                       <span v-else-if="summary.partial" class="hero-auth-badge is-warn">部分数据</span>
@@ -303,7 +303,8 @@
                         <div class="progress-fill" :style="{ width: activeAccountId ? '100%' : accountHealthPercent + '%' }"></div>
                       </div>
                       <div class="bento-foot">
-                        <span>{{ activeAccountId ? '按站点额度比例换算' : '支持多站点独立换算比例' }}</span>
+                        <span v-if="isSub2Api">Sub2API · 美元余额</span>
+                        <span v-else>{{ activeAccountId ? '按站点额度比例换算' : '支持多站点独立换算比例' }}</span>
                         <button type="button" class="text-link-btn" @click="selectView('requests')">查看消耗热力图<el-icon><ArrowRight /></el-icon></button>
                       </div>
                     </article>
@@ -315,7 +316,7 @@
                     <div class="panel-card-head">
                       <div>
                         <h3>{{ activeAccountId ? '账户详情规格' : '各账号可用额度分布' }}</h3>
-                        <p>{{ activeAccountId ? '来自 AnyRouter 个人资料接口的最近快照' : '点击任意账号可直接切换至单账号视图' }}</p>
+                        <p>{{ activeAccountId ? `来自 ${siteLabel(currentAccount)} 的最近快照` : '点击任意账号可直接切换至单账号视图' }}</p>
                       </div>
                       <button type="button" class="text-link-btn" @click="selectView(activeAccountId ? 'requests' : 'accounts')">
                         {{ activeAccountId ? '请求记录' : '全部账号' }}<el-icon><ArrowRight /></el-icon>
@@ -341,7 +342,7 @@
                           <div class="progress-fill" :style="{ width: item.percent + '%' }"></div>
                         </div>
                         <div class="share-row-meta">
-                          <span>累计消耗 {{ currency(item.usedQuota) }} · {{ number(item.requestCount) }} 次请求</span>
+                          <span>{{ item.siteType === 'sub2api' ? 'Sub2API · ' : '' }}累计消耗 {{ currency(item.usedQuota) }} · {{ number(item.requestCount) }} 次请求</span>
                           <span>占比 {{ item.percent }}%</span>
                         </div>
                       </button>
@@ -349,10 +350,12 @@
 
                     <div v-else class="spec-list">
                       <div class="spec-row"><span>可用额度</span><strong>{{ currency(summary.user.quota) }}</strong></div>
+                      <div class="spec-row" v-if="isSub2Api"><span>站点类型</span><strong>Sub2API</strong></div>
                       <div class="spec-row"><span>历史累计消耗</span><strong>{{ currency(summary.user.usedQuota) }}</strong></div>
-                      <div class="spec-row"><span>用户套餐分组</span><strong>{{ summary.user.group || '—' }}</strong></div>
+                      <div class="spec-row" v-if="isSub2Api"><span>账号状态</span><strong>{{ summary.user.status ?? '—' }}</strong></div>
+                      <div class="spec-row" v-else><span>用户套餐分组</span><strong>{{ summary.user.group || '—' }}</strong></div>
                       <div class="spec-row"><span>额度换算比例</span><strong>{{ summary.user.quotaPerUnit ? `1 / ${number(summary.user.quotaPerUnit)}` : '未获取' }}</strong></div>
-                      <div class="spec-row"><span>认证方式</span><strong>{{ summary.authSource === 'personal' ? '个人访问令牌' : '会话认证' }}</strong></div>
+                      <div class="spec-row"><span>认证方式</span><strong>{{ authLabel(summary.authSource) }}</strong></div>
                       <div class="spec-row"><span>今日签到</span><el-tag size="small" :type="summary.checkin?.checkedInToday ? 'success' : 'info'" effect="light">{{ checkinTodayLabel }}</el-tag></div>
                     </div>
                   </article>
@@ -382,7 +385,8 @@
                   </article>
                 </section>
 
-                <p class="source-note">{{ activeAccountId ? '显示上次同步的账号数据，点击刷新可立即重新读取。' : '汇总已按各账号站点额度换算比例统一折算，点击任意账号可下钻查看明细。' }}</p>
+                <p v-if="hasMissingTotals" class="source-note">部分账号未返回累计数据，累计消耗和请求次数仅汇总已获取的数值。</p>
+                <p v-else class="source-note">{{ activeAccountId ? '显示上次同步的账号数据，点击刷新可立即重新读取。' : '汇总已按各账号站点额度换算比例统一折算，点击任意账号可下钻查看明细。' }}</p>
               </template>
 
               <div v-if="loadingSummary && !summary" class="skeleton-bento" role="status" aria-label="正在读取账号数据">
@@ -426,7 +430,7 @@
                         <span class="account-monogram">{{ account.name.slice(0, 1).toUpperCase() }}</span>
                         <div>
                           <h3>{{ account.name }}</h3>
-                          <p>ID {{ account.userId || '—' }} · {{ hostOf(account.origin) }}</p>
+                          <p>{{ siteLabel(account) }} · ID {{ account.userId || '—' }} · {{ hostOf(account.origin) }}</p>
                         </div>
                       </div>
                       <el-tag v-if="account.lastSyncError" size="small" type="warning" effect="light" round>需检查</el-tag>
@@ -440,15 +444,21 @@
                         <strong>{{ currency(account.summary?.user?.quota) }}</strong>
                       </div>
                       <div class="account-mini-stats">
-                        <div class="account-mini-row"><span>累计消耗</span><strong>{{ currency(account.summary?.user?.usedQuota) }}</strong></div>
-                        <div class="account-mini-row"><span>API 请求</span><strong>{{ number(account.summary?.user?.requestCount) }}</strong></div>
+                        <template v-if="account.siteType === 'sub2api'">
+                          <div class="account-mini-row"><span>账号状态</span><strong>{{ account.summary?.user?.status ?? '—' }}</strong></div>
+                          <div class="account-mini-row"><span>累计签到</span><strong>{{ number(account.summary?.checkin?.totalCheckins) }}</strong></div>
+                        </template>
+                        <template v-else>
+                          <div class="account-mini-row"><span>累计消耗</span><strong>{{ currency(account.summary?.user?.usedQuota) }}</strong></div>
+                          <div class="account-mini-row"><span>API 请求</span><strong>{{ number(account.summary?.user?.requestCount) }}</strong></div>
+                        </template>
                         <div class="account-mini-row"><span>本月签到</span><strong>{{ account.summary?.checkin?.month === currentMonth ? account.summary.checkin.checkinCount ?? '—' : '—' }}</strong></div>
                       </div>
                     </div>
 
                     <div v-if="account.summary?.fetchedAt" class="account-meta-line">
                       <span>{{ account.lastSyncError ? '上次成功读取' : '最近同步' }} {{ formatTime(account.summary.fetchedAt) }}</span>
-                      <span>{{ account.hasPersonalToken ? '个人令牌' : '会话凭据' }}</span>
+                      <span>{{ authLabel(account.summary.authSource) }}</span>
                     </div>
 
                     <p v-if="account.lastSyncError" class="account-sync-error">{{ account.lastSyncError }}</p>
@@ -488,7 +498,7 @@
                 </TransitionGroup>
               </template>
 
-              <el-empty v-else description="添加 AnyRouter 账号以开始监控">
+              <el-empty v-else description="添加账号以开始监控">
                 <el-button type="primary" :icon="Plus" @click="openSettings()">添加账号</el-button>
               </el-empty>
             </template>
@@ -544,7 +554,15 @@
                     <template #default="scope"><span class="model-code">{{ scope.row.model || '—' }}</span></template>
                   </el-table-column>
                   <el-table-column prop="quota" label="消耗" width="150" align="right"><template #default="scope"><strong>{{ currency(scope.row.quota) }}</strong></template></el-table-column>
-                  <el-table-column prop="promptTokens" label="输入 Token" width="130" align="right"><template #default="scope">{{ number(scope.row.promptTokens) }}</template></el-table-column>
+                  <el-table-column prop="promptTokens" label="输入 Token" width="130" align="right">
+                    <template #default="{ row }">
+                      {{ number(row.promptTokens) }}
+                      <el-tooltip v-if="row.cacheReadTokens > 0 || row.cacheCreationTokens > 0" placement="top"
+                        :content="`缓存读取 ${number(row.cacheReadTokens)} Token · 缓存创建 ${number(row.cacheCreationTokens)} Token`">
+                        <el-tag size="small" effect="plain" tabindex="0">缓存</el-tag>
+                      </el-tooltip>
+                    </template>
+                  </el-table-column>
                   <el-table-column prop="completionTokens" label="输出 Token" width="130" align="right"><template #default="scope">{{ number(scope.row.completionTokens) }}</template></el-table-column>
                 </el-table>
                 <div class="pagination-row">
@@ -642,46 +660,69 @@
       <!-- ACCOUNT SETTINGS DIALOG -->
       <el-dialog
         v-model="settingsVisible"
-        :title="settingsDraft.id ? '编辑账号资料' : '添加 AnyRouter 账号'"
+        :title="settingsDraft.id ? '编辑账号资料' : '添加账号'"
         class="account-settings-dialog"
         width="min(560px, calc(100vw - 32px))"
         align-center
         :close-on-click-modal="!savingSettings"
         :close-on-press-escape="!savingSettings"
         :show-close="!savingSettings"
+        @closed="resetSettingsDraft"
         destroy-on-close
       >
         <div class="settings-intro">
           <span class="settings-icon"><el-icon><Lock /></el-icon></span>
           <div>
-            <strong>填写用户 ID 与个人访问令牌</strong>
+            <strong>{{ sub2ApiDraft ? '填写 Refresh Token 或 Access Token' : '填写用户 ID 与个人访问令牌' }}</strong>
             <p>保存后将自动同步账户与签到数据，凭据全程本地加密存储。</p>
           </div>
         </div>
-        <el-form label-position="top" class="settings-form" @submit.prevent="saveSettings">
+        <el-form label-position="top" class="settings-form" :disabled="savingSettings" @submit.prevent="saveSettings">
+          <el-form-item label="站点类型" required>
+            <el-select v-model="settingsDraft.siteType" aria-label="站点类型" @change="changeSiteType">
+              <el-option label="AnyRouter / New-API" value="anyrouter" />
+              <el-option label="Sub2API（轻享AI 等）" value="sub2api" />
+            </el-select>
+          </el-form-item>
           <el-form-item label="账号名称"><el-input v-model="settingsDraft.name" placeholder="例如主账号、备用号" /></el-form-item>
           <el-form-item label="站点地址" required>
-            <el-input v-model="settingsDraft.origin" placeholder="https://anyrouter.top" />
-            <div v-if="editingAccount && !editingSameOrigin" class="field-hint">更换站点后请填写新站点的用户 ID 和个人令牌。</div>
+            <el-input v-model="settingsDraft.origin" :placeholder="sub2ApiDraft ? 'https://gogo.aiqingxiang.xyz' : 'https://anyrouter.top'" />
+            <div v-if="editingAccount && !editingSameOrigin" class="field-hint">更换站点或类型后请重新填写凭据。</div>
           </el-form-item>
-          <el-form-item label="用户 ID" required>
-            <el-input v-model="settingsDraft.userId" inputmode="numeric" placeholder="填写该站点账号的数字用户 ID" />
-          </el-form-item>
-          <el-form-item label="个人访问令牌" :required="!editingAccount?.hasRefreshCookie">
-            <el-input v-model="settingsDraft.personalToken" type="password" show-password autocomplete="off" :placeholder="hasSavedToken ? '已保存，留空保留原令牌' : '粘贴该账号的个人访问令牌'" />
-            <div class="field-hint">使用站点个人设置中的访问令牌，并开启个人资料、签到和请求记录的查看权限。</div>
-            <div v-if="editingAccount?.hasRefreshCookie" class="field-hint">该账号已保存会话刷新凭据，可继续由服务端刷新短期令牌。</div>
-          </el-form-item>
-          <el-collapse class="cookie-fields">
-            <el-collapse-item title="验证 Cookie（可选高级配置）" name="cookies">
-              <p class="field-hint cookie-explanation">服务端遇到当前支持的验证页时会自动更新 acw_sc__v2 并重试。已有字段可在这里填写，每项只填写值，留空保留已保存值。</p>
-              <el-form-item v-for="name in cookieNames" :key="name" :label="name">
-                <el-input v-model="settingsDraft.verificationCookies[name]" type="password" show-password autocomplete="off" :placeholder="editingSameOrigin && editingAccount?.verificationCookies?.[name] ? '已保存，留空保留' : '可留空，由服务端处理站点验证'" />
-              </el-form-item>
-              <el-checkbox v-if="editingAccount?.hasCookies" v-model="settingsDraft.clearVerificationCookies">保存时清除旧验证 Cookie，并重新获取</el-checkbox>
-              <p v-if="editingAccount?.cookiesUpdatedAt" class="field-hint">Cookie 更新于 {{ formatTime(editingAccount.cookiesUpdatedAt) }}</p>
-            </el-collapse-item>
-          </el-collapse>
+          <template v-if="sub2ApiDraft">
+            <el-form-item label="Refresh Token">
+              <el-input v-model="settingsDraft.refreshToken" type="password" show-password autocomplete="off" :disabled="hasSavedRefresh && settingsDraft.clearRefreshToken"
+                :placeholder="hasSavedRefresh ? '已保存，留空保留' : '建议填写，用于自动续期'" />
+              <div class="field-hint">登录站点后，在浏览器 DevTools → Application → Local Storage 中复制 refresh_token。</div>
+              <el-checkbox v-if="hasSavedRefresh" v-model="settingsDraft.clearRefreshToken">清除已保存的 Refresh Token</el-checkbox>
+            </el-form-item>
+            <el-form-item label="Access Token（可选）">
+              <el-input v-model="settingsDraft.authToken" type="password" show-password autocomplete="off" :disabled="hasSavedAccess && settingsDraft.clearAuthToken"
+                :placeholder="hasSavedAccess ? '已保存，留空保留' : '可留空，自动使用 Refresh Token 刷新'" />
+              <div class="field-hint">留空保留已保存的令牌。没有 Access Token 时将使用 Refresh Token 刷新。</div>
+              <el-checkbox v-if="hasSavedAccess" v-model="settingsDraft.clearAuthToken">清除已保存的 Access Token</el-checkbox>
+            </el-form-item>
+          </template>
+          <template v-else>
+            <el-form-item label="用户 ID" required>
+              <el-input v-model="settingsDraft.userId" inputmode="numeric" placeholder="填写该站点账号的数字用户 ID" />
+            </el-form-item>
+            <el-form-item label="个人访问令牌" :required="!hasSavedSession">
+              <el-input v-model="settingsDraft.personalToken" type="password" show-password autocomplete="off" :placeholder="hasSavedToken ? '已保存，留空保留原令牌' : '粘贴该账号的个人访问令牌'" />
+              <div class="field-hint">使用站点个人设置中的访问令牌，并开启个人资料、签到和请求记录的查看权限。</div>
+              <div v-if="hasSavedSession" class="field-hint">该账号已保存会话刷新凭据，可继续由服务端刷新短期令牌。</div>
+            </el-form-item>
+            <el-collapse class="cookie-fields">
+              <el-collapse-item title="验证 Cookie（可选高级配置）" name="cookies">
+                <p class="field-hint cookie-explanation">服务端遇到当前支持的验证页时会自动更新 acw_sc__v2 并重试。已有字段可在这里填写，每项只填写值，留空保留已保存值。</p>
+                <el-form-item v-for="name in cookieNames" :key="name" :label="name">
+                  <el-input v-model="settingsDraft.verificationCookies[name]" type="password" show-password autocomplete="off" :placeholder="editingSameOrigin && editingAccount?.verificationCookies?.[name] ? '已保存，留空保留' : '可留空，由服务端处理站点验证'" />
+                </el-form-item>
+                <el-checkbox v-if="editingSameOrigin && editingAccount?.hasCookies" v-model="settingsDraft.clearVerificationCookies">保存时清除旧验证 Cookie，并重新获取</el-checkbox>
+                <p v-if="editingSameOrigin && editingAccount?.cookiesUpdatedAt" class="field-hint">Cookie 更新于 {{ formatTime(editingAccount.cookiesUpdatedAt) }}</p>
+              </el-collapse-item>
+            </el-collapse>
+          </template>
         </el-form>
         <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
         <template #footer>
@@ -772,9 +813,18 @@ let settingsRequest = 0;
 const currentAccount = computed(() => accounts.value.find(account => account.id === activeAccountId.value) || null);
 const checkinSettingsAccount = computed(() => accounts.value.find(account => account.id === checkinSettingsAccountId.value) || null);
 const editingAccount = computed(() => accounts.value.find(account => account.id === settingsDraft.id) || null);
-const editingSameOrigin = computed(() => editingAccount.value?.origin === settingsDraft.origin.trim().replace(/\/$/, ''));
+const sub2ApiDraft = computed(() => settingsDraft.siteType === 'sub2api');
+const editingSameOrigin = computed(() => editingAccount.value?.siteType === settingsDraft.siteType &&
+  editingAccount.value.origin === settingsDraft.origin.trim().replace(/\/$/, ''));
+const hasSavedAccess = computed(() => editingSameOrigin.value && editingAccount.value.hasAuthToken);
+const hasSavedRefresh = computed(() => editingSameOrigin.value && editingAccount.value.hasRefreshToken);
+const hasSavedSession = computed(() => editingSameOrigin.value && editingAccount.value.hasRefreshCookie);
 const hasSavedToken = computed(() => editingSameOrigin.value && editingAccount.value?.hasPersonalToken);
 const visibleAccounts = computed(() => activeAccountId.value ? accounts.value.filter(account => account.id === activeAccountId.value) : accounts.value);
+const isSub2Api = computed(() => currentAccount.value?.siteType === 'sub2api');
+const includesSub2Api = computed(() => visibleAccounts.value.some(account => account.siteType === 'sub2api'));
+const hasMissingTotals = computed(() => !activeAccountId.value && accounts.value.length > 1 && accounts.value.some(account =>
+  account.summary && (account.summary.user?.usedQuota == null || account.summary.user?.requestCount == null)));
 const siteHost = computed(() => {
   if (!activeAccountId.value) return '全部账号 · ' + accounts.value.length;
   return hostOf(currentAccount.value?.origin);
@@ -828,10 +878,10 @@ const portfolioTotalQuota = computed(() => {
 const accountShareRows = computed(() => {
   const items = accounts.value.map(account => ({
     id: account.id,
-    name: account.name,
+    name: account.name, siteType: account.siteType,
     lastSyncError: account.lastSyncError,
     summary: account.summary,
-    quota: typeof account.summary?.user?.quota === 'number' ? account.summary.user.quota : 0,
+    quota: account.summary?.user?.quota ?? null,
     usedQuota: account.summary?.user?.usedQuota ?? null,
     requestCount: account.summary?.user?.requestCount ?? null
   }));
@@ -852,11 +902,26 @@ const activePresetDays = computed(() => {
 function hostOf(origin) {
   try { return new URL(origin).host; } catch { return ''; }
 }
+function siteLabel(account) {
+  return account?.siteType === 'sub2api' ? 'Sub2API' : 'AnyRouter / New-API';
+}
+function authLabel(source) {
+  if (source === 'sub2api') return 'Sub2API 令牌';
+  return source === 'personal' ? '个人令牌' : '会话认证';
+}
 function emptyDraft() {
   return {
-    id: '', name: '', origin: 'https://anyrouter.top', userId: '', personalToken: '',
+    id: '', name: '', siteType: 'anyrouter', origin: 'https://anyrouter.top', userId: '', personalToken: '',
+    authToken: '', refreshToken: '', clearAuthToken: false, clearRefreshToken: false,
     verificationCookies: { acw_sc__v2: '', acw_tc: '', cdn_sec_tc: '' }, clearVerificationCookies: false
   };
+}
+function changeSiteType(siteType) {
+  const { id, name } = settingsDraft;
+  const original = editingAccount.value?.siteType === siteType ? editingAccount.value : null;
+  const origin = original?.origin || (siteType === 'sub2api' ? '' : 'https://anyrouter.top');
+  Object.assign(settingsDraft, emptyDraft(), { id, name, siteType, origin, userId: original?.userId || '' });
+  formError.value = '';
 }
 function localDateKey(date) {
   return date.toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' });
@@ -920,37 +985,59 @@ function clearSession() {
   settingsVisible.value = false;
   checkinSettingsVisible.value = false;
 }
-function openSettings() {
+function resetSettingsDraft() {
   Object.assign(settingsDraft, emptyDraft());
   formError.value = '';
+}
+function openSettings() {
+  resetSettingsDraft();
   settingsVisible.value = true;
 }
 function editAccount(account) {
   if (!account) return openSettings();
-  Object.assign(settingsDraft, emptyDraft(), { id: account.id, name: account.name, origin: account.origin, userId: account.userId || '' });
+  Object.assign(settingsDraft, emptyDraft(), { id: account.id, name: account.name, siteType: account.siteType, origin: account.origin, userId: account.userId || '' });
   formError.value = '';
   settingsVisible.value = true;
 }
 async function saveSettings() {
   if (savingSettings.value) return;
   formError.value = '';
-  if (!/^\d{1,20}$/.test(settingsDraft.userId.trim())) {
-    formError.value = '请填写数字用户 ID';
-    return;
-  }
-  const legacySession = editingSameOrigin.value && editingAccount.value?.hasRefreshCookie;
-  if (!settingsDraft.personalToken.trim() && !hasSavedToken.value && !legacySession) {
-    formError.value = '请填写已开启资料、签到和请求记录读取权限的个人访问令牌';
-    return;
+  const { siteType, name, origin } = settingsDraft;
+  const input = { siteType, name, origin: origin.trim() };
+  if (sub2ApiDraft.value) {
+    if (!/^https:\/\//i.test(input.origin)) {
+      formError.value = '请填写完整的 HTTPS 站点地址';
+      return;
+    }
+    const { authToken, refreshToken } = settingsDraft;
+    const clearAuthToken = hasSavedAccess.value && settingsDraft.clearAuthToken;
+    const clearRefreshToken = hasSavedRefresh.value && settingsDraft.clearRefreshToken;
+    if ((clearAuthToken || !(authToken.trim() || hasSavedAccess.value)) &&
+        (clearRefreshToken || !(refreshToken.trim() || hasSavedRefresh.value))) {
+      formError.value = '请补充 Refresh Token 或 Access Token';
+      return;
+    }
+    Object.assign(input, { authToken, refreshToken, clearAuthToken, clearRefreshToken });
+  } else {
+    const { userId, personalToken, verificationCookies, clearVerificationCookies } = settingsDraft;
+    if (!/^\d{1,20}$/.test(userId.trim())) {
+      formError.value = '请填写数字用户 ID';
+      return;
+    }
+    if (!personalToken.trim() && !hasSavedToken.value && !hasSavedSession.value) {
+      formError.value = '请填写已开启资料、签到和请求记录读取权限的个人访问令牌';
+      return;
+    }
+    Object.assign(input, { userId, personalToken, verificationCookies, clearVerificationCookies });
   }
   savingSettings.value = true;
   try {
     const creating = !settingsDraft.id;
     const saved = await api(creating ? '/api/accounts' : '/api/accounts/' + encodeURIComponent(settingsDraft.id), {
-      method: creating ? 'POST' : 'PUT', body: JSON.stringify(settingsDraft)
+      method: creating ? 'POST' : 'PUT', body: JSON.stringify(input)
     });
     settingsVisible.value = false;
-    Object.assign(settingsDraft, emptyDraft());
+    resetSettingsDraft();
     if (!creating && !saved.account.summary) resetDashboard();
     await loadSettings();
     const result = await refreshData(saved.account.id, false);
@@ -1057,7 +1144,7 @@ async function refreshData(accountId = activeAccountId.value, notify = true) {
       result.ok = result.ok && logResult.ok;
     }
     if (notify) {
-      if (result.ok) ElMessage.success('数据已刷新，验证 Cookie 已由服务端处理');
+      if (result.ok) ElMessage.success('账号数据已刷新');
       else ElMessage.warning('刷新完成，部分账号需要检查凭据或网络');
     }
     return result;
@@ -1198,7 +1285,7 @@ function number(value) {
 }
 function currency(value) {
   if (value === null || value === undefined || !Number.isFinite(Number(value))) return '—';
-  return '$' + Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+  return '$' + Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: includesSub2Api.value ? 9 : 6 });
 }
 function formatTime(value) {
   return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—';

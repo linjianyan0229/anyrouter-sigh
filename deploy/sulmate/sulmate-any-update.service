@@ -1,0 +1,23 @@
+[Unit]
+Description=Process AnyRouter panel update requests under the any project lock
+After=docker.service network-online.target
+ConditionPathExists=/opt/sulmate/apps/any/current
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/sulmate/apps/any
+ExecStart=/usr/local/sbin/sulmate-lock project any /usr/bin/bash /opt/sulmate/apps/any/release.sh poll
+SuccessExitStatus=75
+TimeoutStartSec=75min
+TimeoutStopSec=5min
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/sulmate/apps/any /opt/sulmate/locks
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

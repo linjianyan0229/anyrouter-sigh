@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the AnyRouter project queue and refresh the panel heartbeat
+
+[Timer]
+OnActiveSec=4s
+OnUnitInactiveSec=8s
+AccuracySec=1s
+Unit=sulmate-any-update.service
+
+[Install]
+WantedBy=timers.target

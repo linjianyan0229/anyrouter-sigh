@@ -1,7 +1,12 @@
 import { checkinClock } from './checkin.js';
+import { sub2ApiQuotaPerUnit } from './sub2api.js';
 
 const dayMs = 86400000;
 const refreshIntervalMs = 5 * 60 * 1000;
+
+export function supportsUsage(account) {
+  return !account.siteType || account.siteType === 'anyrouter' || account.siteType === 'sub2api';
+}
 
 export function usageDateStart(date) {
   const timestamp = Date.parse(`${date}T00:00:00+08:00`);
@@ -35,15 +40,22 @@ export function requiredUsageDates({ from, to, date, now = Date.now() }) {
 }
 
 function combineMetrics(values) {
-  const sum = field => {
-    const known = values.map(value => value[field]).filter(Number.isFinite);
-    return known.length ? known.reduce((total, value) => total + value, 0) : values.length ? null : 0;
+  const sum = (field, rows = values) => {
+    const known = rows.map(value => value[field]).filter(Number.isFinite);
+    return known.length ? known.reduce((total, value) => total + value, 0) : rows.length ? null : 0;
   };
-  return {
+  const metrics = {
     quota: sum('quota'), requestCount: sum('requestCount'),
-    promptTokens: sum('promptTokens'), completionTokens: sum('completionTokens'),
     complete: values.every(value => value.complete)
   };
+  // Empty days must not turn missing token counts on active days into a known zero.
+  const active = values.filter(value => value.requestCount !== 0);
+  for (const field of ['promptTokens', 'completionTokens']) {
+    metrics[field] = sum(field, active);
+    const partial = field + 'Partial';
+    if (active.some(value => value[partial] || !Number.isFinite(value[field]))) metrics[partial] = true;
+  }
+  return metrics;
 }
 
 function readDays(history, dates) {
@@ -120,7 +132,7 @@ export function createUsageService({ getAccounts, getAccount, readPage, readTota
       quotaPerUnit: null, updatedAt: new Date(now).toISOString(), complete: usageDateStart(date) + dayMs <= to
     }]));
     if (to <= from) {
-      const cachedScale = account.summaryCache?.user?.quotaPerUnit;
+      const cachedScale = account.siteType === 'sub2api' ? sub2ApiQuotaPerUnit : account.summaryCache?.user?.quotaPerUnit;
       const scale = cachedScale > 0 ? cachedScale : (await readPage(account, {
         page: 1, pageSize: 100, from, to: from + 1000
       })).quotaPerUnit;
@@ -200,6 +212,7 @@ export function createUsageService({ getAccounts, getAccount, readPage, readTota
   }
 
   async function ensure(account, dates, { force = false } = {}) {
+    if (!supportsUsage(account)) return;
     const unique = [...new Set(dates)].sort();
     const key = unique.join(',');
     const previous = running.get(account.id);
@@ -215,14 +228,14 @@ export function createUsageService({ getAccounts, getAccount, readPage, readTota
     const now = clock();
     const today = checkinClock(now).date;
     const yesterday = checkinClock(now - dayMs).date;
-    return Promise.allSettled(getAccounts().map(account => {
+    return Promise.allSettled(getAccounts().filter(supportsUsage).map(account => {
       const last = (account.usageHistory || []).map(day => day.date).filter(date => date <= today).sort().at(-1);
-      const from = last ? [last, yesterday].sort()[0] : usagePeriodStart(today, 'monthly');
+      const from = [last || usagePeriodStart(today, 'monthly'), yesterday].sort()[0];
       return ensure(account, usageDates(from, today));
     }));
   }
 
-  const needsRefresh = (account, dates) => pendingDates(account, dates, clock()).length > 0;
+  const needsRefresh = (account, dates) => supportsUsage(account) && pendingDates(account, dates, clock()).length > 0;
   const waitForIdle = () => Promise.allSettled([...running.values()].map(entry => entry.operation));
   return { ensure, tick, needsRefresh, waitForIdle };
 }
