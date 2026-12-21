@@ -9,7 +9,7 @@ import express from 'express';
 import { createVaultStore } from './store.js';
 
 // Run the real HTTP routes on an ephemeral port without starting background timers.
-async function startApi(t, upstream) {
+async function startApi(t, upstream, now = Date.parse('2026-12-20T12:00:00+08:00')) {
   const directory = await mkdtemp(path.join(tmpdir(), 'anyrouter-api-'));
   const secret = randomBytes(32).toString('hex');
   const password = randomBytes(16).toString('hex');
@@ -34,12 +34,12 @@ async function startApi(t, upstream) {
     return server;
   });
   const localFetch = globalThis.fetch;
-  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-20T12:00:00+08:00') });
+  t.mock.timers.enable({ apis: ['Date'], now });
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     t.mock.timers.tick(1000);
     return upstream(url, init);
   });
-  await import('./index.js');
+  await import(`./index.js?test=${encodeURIComponent(t.name)}`);
   if (!server.listening) await once(server, 'listening');
   const api = `http://127.0.0.1:${server.address().port}/api`;
   let cookie = '';
@@ -284,4 +284,65 @@ test('account routes preserve token rotations, reconcile check-ins and merge usa
   const removed = await request(route, 'DELETE');
   assert.equal(removed.activeAccountId, '');
   assert.deepEqual(removed.accounts.map(item => item.id), [legacy.account.id]);
+});
+
+test('account routes retain observed custom rewards across New Year and skip unsupported check-ins', async t => {
+  const noon = Date.parse('2027-01-01T12:00:00+08:00');
+  const ok = data => Response.json({ code: 0, data });
+  let signed = false;
+  let posts = 0;
+  const { request, store } = await startApi(t, async url => {
+    switch (url.pathname) {
+      case '/api/v1/auth/me': return ok({ id: 17, balance: 100 });
+      case '/api/v1/usage/dashboard/stats': return ok({ total_actual_cost: 10, total_requests: 50 });
+      case '/api/v1/check-in/status': return new Response(null, { status: 404 });
+      case '/api/checkin/status':
+        if (url.hostname === 'none.example') return new Response(null, { status: 404 });
+        return ok({ period_key: Date.now() < noon ? '2026-12-31' : '2027-01-01', reset_hour: 12,
+          checked_in: Date.now() < noon || signed, amount: 50, email: 'user-private@example.com', balance: signed ? 150 : 100 });
+      case '/api/checkin':
+        posts++;
+        signed = true;
+        return ok({ amount: 50 });
+      default: assert.fail(url.pathname);
+    }
+  }, noon - 120000);
+  const add = async origin => (await request('/accounts', 'POST', {
+    siteType: 'sub2api', origin, authToken: 'access-private', checkinSchedule: { enabled: true, time: '12:05' }
+  }, 201)).account.id;
+  const custom = await add('https://custom.example');
+  const missing = await add('https://none.example');
+  const first = await request('/refresh', 'POST', {});
+  assert.equal(first.partial, false);
+  assert.equal(first.user.quota, 200);
+  assert.equal(first.checkin.accountCount, 1);
+  assert.equal(first.checkin.records.length, 0);
+  assert.equal(first.accounts[0].todayCheckin.date, '2026-12-31');
+  assert.equal(first.accounts[0].todayCheckin.status, 'confirmed');
+  assert.equal(first.accounts[0].nextCheckinAt, '2027-01-01T04:05:00.000Z');
+  assert.equal(first.accounts[1].lastSyncError, '');
+  assert.equal(first.accounts[1].nextCheckinAt, null);
+  assert.equal((await request(`/accounts/${missing}/checkin`, 'POST')).result.status, 'unavailable');
+  assert.equal(posts, 0);
+
+  t.mock.timers.tick(noon - Date.now());
+  const snapshot = await request(`/data/summary?snapshot=true&accountId=${custom}`);
+  assert.equal(snapshot.needsRefresh, true);
+  assert.equal(snapshot.accounts[0].summary.checkin.checkedInToday, null);
+  assert.equal(snapshot.accounts[0].todayCheckin.status, 'waiting');
+  const { result } = await request(`/accounts/${custom}/checkin`, 'POST');
+  assert.equal(result.date, '2027-01-01');
+  assert.equal(result.status, 'confirmed');
+  assert.equal(posts, 1);
+  const december = await request('/refresh', 'POST', { accountId: custom, month: '2026-12' });
+  assert.deepEqual(december.checkin.records.map(item => item.date), ['2026-12-31']);
+  assert.equal(december.checkin.totalQuota, 50);
+  assert.equal(december.accounts[0].todayCheckin.date, '2027-01-01');
+  const [saved, unsupported] = (await store.read()).accounts;
+  assert.deepEqual(saved.checkinHistory.map(item => item.date), ['2027-01-01', '2026-12-31']);
+  assert.equal(saved.checkinHistory[0].balanceBefore, 100);
+  assert.equal(saved.checkinHistory[0].balanceAfter, 150);
+  assert.equal(saved.checkinHistory[1].source, 'sync');
+  assert.deepEqual(unsupported.checkinHistory, []);
+  assert.doesNotMatch(JSON.stringify(saved.summaryCache), /user-private/);
 });

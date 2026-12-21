@@ -94,8 +94,8 @@ const checkinService = createCheckinService({
   getAccounts: () => vaultState.accounts,
   getAccount: accountById,
   readSummary: readAccountSummary,
-  submit: account => account.siteType === 'sub2api'
-    ? submitSub2ApiCheckin(account, sub2ApiHelpers(account))
+  submit: (account, assertCycle) => account.siteType === 'sub2api'
+    ? submitSub2ApiCheckin(account, { ...sub2ApiHelpers(account), assertCycle })
     : authorizedRequest(account, '/api/user/checkin', account.userId, { method: 'POST', body: {} }),
   saveRecord: persistCheckinRecord
 });
@@ -177,7 +177,8 @@ function safeAccount(account) {
     id: account.id,
     name: account.name,
     ...publicCredentials(account),
-    summary: account.summaryCache || null,
+    summary: account.summaryCache?.checkin?.protocol === 'custom-checkin'
+      ? summarySnapshot(account, account.summaryCache.checkin.month).summary : account.summaryCache || null,
     verificationCookies: Object.fromEntries(verificationCookieNames.map(name => [name, Boolean(account.cookies?.[name])])),
     cookiesUpdatedAt: account.cookiesUpdatedAt || null,
     lastSyncError: account.lastSyncError || credentialError(account),
@@ -246,12 +247,16 @@ function writeUpdatedAccount(input, expectedAccount) {
   return operation;
 }
 
+function setCheckinRecord(account, record) {
+  const history = (account.checkinHistory || []).filter(item => item.date !== record.date);
+  account.checkinHistory = [...history, { ...record }].sort((left, right) => right.date.localeCompare(left.date));
+}
+
 async function persistCheckinRecord(expectedAccount, record) {
   const operation = vaultWrites.then(async () => {
     const current = accountById(expectedAccount.id);
     if (!sameCredentials(current, expectedAccount)) return false;
-    const history = (current.checkinHistory || []).filter(item => item.date !== record.date);
-    current.checkinHistory = [...history, { ...record }].sort((left, right) => right.date.localeCompare(left.date));
+    setCheckinRecord(current, record);
     await vaultStore.write(vaultState);
     return true;
   });
@@ -603,8 +608,21 @@ async function readAccountSummary(account, month) {
     const result = account.siteType === 'sub2api'
       ? await readSub2ApiSummary(account, month, sub2ApiHelpers(account))
       : await readAnyRouterSummary(account, month);
+    // External check-ins disappear from the custom API at reset. Save them with the snapshot.
+    // A running check-in records its own confirmation and measured balances.
+    const { protocol, todayRecord } = result.checkin;
+    if (protocol === 'custom-checkin' && todayRecord && !checkinService.isRunning(account.id)) {
+      const saved = account.checkinHistory.find(item => item.date === todayRecord.date);
+      if (saved?.status !== 'confirmed' || saved.reward !== todayRecord.reward) {
+        setCheckinRecord(account, {
+          source: 'sync', alreadyCheckedIn: true, balanceBefore: null, ...saved, ...todayRecord,
+          balanceAfter: saved?.balanceAfter ?? result.user.quota, confirmedAt: saved?.confirmedAt ?? result.fetchedAt,
+          status: 'confirmed', nextRetryAt: null, message: '站点已确认本周期签到'
+        });
+      }
+    }
     account.summaryCache = result;
-    account.lastSyncError = result.warning || result.checkin.error || '';
+    account.lastSyncError = result.warning || (protocol !== 'none' && result.checkin.error) || '';
     account.lastSyncDiagnostic = result.diagnostic || null;
     account.lastSyncFailedAt = null;
     if (!await persistMutableAccount(account)) throw new UpstreamError('账号凭据已更新，请重新读取数据', 409, 'CREDENTIALS_CHANGED');

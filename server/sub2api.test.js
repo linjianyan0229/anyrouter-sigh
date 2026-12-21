@@ -142,6 +142,9 @@ test('profile, status and calendar project dollar amounts, bind identity and fil
   assert.deepEqual(summary.user, { id: '17', username: 'a@example.com', status: 'active', group: '', quota: 50.16923104,
     usedQuota: 5.677876756, requestCount: 883, quotaPerUnit: 1 });
   assert.equal(summary.checkin.checkedInToday, true);
+  assert.equal(summary.checkin.protocol, 'v1');
+  assert.equal(summary.checkin.resetHour, 0);
+  assert.equal(summary.checkin.cycleDate, date);
   assert.equal(summary.checkin.totalCheckins, 12);
   assert.equal(summary.checkin.checkinCount, 3);
   assert.ok(Math.abs(summary.checkin.totalQuota - 15.76234567) < 1e-12);
@@ -158,6 +161,278 @@ test('profile, status and calendar project dollar amounts, bind identity and fil
   current.userId = '18';
   await assert.rejects(readSub2ApiSummary(current, month, options), { code: 'UPSTREAM_IDENTITY_MISMATCH' });
   assert.equal(calls.length, 9);
+});
+
+const customStatus = {
+  user_id: 17, email: 'user-private@example.com', balance: 1103.32855648, period_key: '2026-12-21',
+  amount: 50, checked_in: true, can_checkin: false, reset_hour: 12, next_reset_at: '2026-12-22T12:00:00+08:00'
+};
+
+test('an HTML 404 selects custom check-in, reuses it across months and keeps usage on v1', async t => {
+  const current = account();
+  const options = helpers();
+  current.checkinHistory = [
+    { date, status: 'confirmed', reward: 4, balanceBefore: 90, balanceAfter: 94 },
+    { date: '2026-12-19', status: 'pending', reward: 1 },
+    { date: '2026-11-30', status: 'confirmed', reward: 3, message: 'detail-private' },
+    { date: customStatus.period_key, status: 'confirmed', reward: 0, balanceBefore: 94, balanceAfter: 144 }
+  ];
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push(url.pathname);
+    switch (url.pathname) {
+      case '/api/v1/auth/me': return ok({ id: 17, email: customStatus.email, balance: 1000 });
+      case '/api/v1/check-in/status': return new Response('<html>missing</html>', { status: 404 });
+      case '/api/checkin/status':
+        assert.equal(url.search, '');
+        assert.equal(init.method, 'GET');
+        assert.equal(init.headers.Authorization, 'Bearer access-private');
+        assert.equal(init.headers['Content-Type'], 'application/json');
+        assert.equal(init.headers['x-user-ui-request'], undefined);
+        return ok(customStatus);
+      case '/api/v1/usage/dashboard/stats': return ok({ total_actual_cost: 235.25, total_requests: 508 });
+      case '/api/v1/usage': return ok({ total: 1, items: [{ id: 1, actual_cost: 0.5 }] });
+      default: assert.fail(url.pathname);
+    }
+  });
+  current.summaryCache = await readSub2ApiSummary(current, month, options);
+  const { user, checkin } = current.summaryCache;
+  assert.equal(user.quota, 1103.32855648);
+  assert.equal(user.usedQuota, 235.25);
+  assert.equal(user.requestCount, 508);
+  assert.doesNotMatch(JSON.stringify(current.summaryCache), /private|email|user_id|can_checkin/);
+  assert.deepEqual(checkin, {
+    available: true, protocol: 'custom-checkin', month, enabled: true, checkedInToday: true,
+    cycleDate: '2026-12-21', resetHour: 12, nextResetAt: customStatus.next_reset_at,
+    todayRecord: { date: '2026-12-21', reward: 50 }, checkinCount: 2, totalCheckins: null, totalQuota: 54,
+    records: [{ ...current.checkinHistory[3], reward: 50 }, current.checkinHistory[0]]
+  });
+  const november = await readSub2ApiSummary(current, '2026-11', options);
+  assert.deepEqual(november.checkin.records, [{ date: '2026-11-30', status: 'confirmed', reward: 3 }]);
+  assert.deepEqual(november.checkin.todayRecord, checkin.todayRecord);
+  assert.equal(november.checkin.totalQuota, 3);
+  const logs = await readSub2ApiLogs(current, { ...range, page: 1, pageSize: 10 }, options);
+  assert.equal(logs.records[0].quota, 0.5);
+  assert.deepEqual(calls, [
+    '/api/v1/auth/me', '/api/v1/check-in/status', '/api/checkin/status', '/api/v1/usage/dashboard/stats',
+    '/api/v1/auth/me', '/api/checkin/status', '/api/v1/usage/dashboard/stats', '/api/v1/usage'
+  ]);
+});
+
+test('a missing v1 calendar falls back to custom and a missing preferred custom API switches back to v1', async t => {
+  const current = account();
+  const calls = [];
+  let custom = true;
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls.push(url.pathname);
+    switch (url.pathname) {
+      case '/api/v1/auth/me': return ok({ id: 17, balance: 12 });
+      case '/api/v1/check-in/status': return ok({ check_in_date: date, balance: 19 });
+      case '/api/v1/check-in/calendar': return custom ? Response.json({ code: 405 }, { status: 405 }) : ok({ days: [] });
+      case '/api/checkin/status': return custom ? ok({ period_key: date, can_checkin: true }) : new Response(null, { status: 404 });
+      case '/api/v1/usage/dashboard/stats': return ok({});
+    }
+  });
+  current.summaryCache = await readSub2ApiSummary(current, month, helpers());
+  assert.equal(current.summaryCache.checkin.protocol, 'custom-checkin');
+  assert.equal(current.summaryCache.checkin.resetHour, 0);
+  assert.equal(current.summaryCache.checkin.checkedInToday, false);
+  assert.equal(current.summaryCache.user.quota, 12);
+  custom = false;
+  const standard = await readSub2ApiSummary(current, month, helpers());
+  assert.equal(standard.checkin.protocol, 'v1');
+  assert.equal(standard.user.quota, 19);
+  assert.deepEqual(calls.slice(5), ['/api/v1/auth/me', '/api/checkin/status', '/api/v1/check-in/status',
+    '/api/v1/check-in/calendar', '/api/v1/usage/dashboard/stats']);
+});
+
+test('two missing protocols leave balances, stats, logs and trends available and never submit', async t => {
+  const current = account();
+  const options = helpers();
+  const mock = t.mock.method(globalThis, 'fetch', async url => {
+    switch (url.pathname) {
+      case '/api/v1/auth/me': return ok({ id: 17, balance: 27.5 });
+      case '/api/v1/check-in/status': return Response.json({ code: 404 }, { status: 404 });
+      case '/api/checkin/status': return new Response('Not Found', { status: 404 });
+      case '/api/v1/usage/dashboard/stats': return ok({ total_actual_cost: 5, total_requests: 2 });
+      case '/api/v1/usage': return ok({ total: 2, items: [{ actual_cost: 4 }, { actual_cost: 1 }] });
+      case '/api/v1/usage/dashboard/trend': return ok({ trend: [{ date, requests: 2, actual_cost: 5 }] });
+      default: assert.fail(url.pathname);
+    }
+  });
+  current.summaryCache = await readSub2ApiSummary(current, month, options);
+  const { user, checkin } = current.summaryCache;
+  assert.equal(user.quota, 27.5);
+  assert.equal(user.usedQuota, 5);
+  assert.equal(user.requestCount, 2);
+  assert.deepEqual(checkin, { available: false, protocol: 'none', enabled: false, month, resetHour: 0,
+    records: [], error: '该 Sub2API 站点未检测到受支持的签到接口' });
+  assert.equal((await readSub2ApiLogs(current, { ...range, page: 1, pageSize: 10 }, options)).records.length, 2);
+  assert.equal((await readSub2ApiUsageTotals(current, range, options)).days[0].rawQuota, 5e9);
+  await assert.rejects(submitSub2ApiCheckin(current, options), { code: 'CHECKIN_UNAVAILABLE' });
+  assert.equal(mock.mock.callCount(), 6);
+});
+
+test('protocol probing propagates real failures, including a missing refresh endpoint and business 404', async t => {
+  let response;
+  let currentRevision = true;
+  const paths = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    paths.push(url.pathname);
+    if (url.pathname.endsWith('/auth/me')) return ok({ id: 17, balance: 1 });
+    if (url.pathname.endsWith('/auth/refresh')) return new Response('missing', { status: 404 });
+    return response();
+  });
+  for (const [code, reply] of [
+    ['UPSTREAM_UNAUTHORIZED', () => new Response(null, { status: 401 })],
+    ['UPSTREAM_UNAUTHORIZED', () => Response.json({ code: 401 }, { status: 404 })],
+    ['UPSTREAM_FORBIDDEN', () => new Response(null, { status: 403 })],
+    ['UPSTREAM_RATE_LIMITED', () => new Response(null, { status: 429 })],
+    ['UPSTREAM_UNAVAILABLE', () => new Response(null, { status: 503 })],
+    ['UPSTREAM_NETWORK', () => { throw new Error('timeout'); }],
+    ['UPSTREAM_NON_JSON', () => new Response('<html>not an API</html>')],
+    ['SUB2API_REJECTED', () => Response.json({ code: 404 })],
+    ['CREDENTIALS_CHANGED', () => { currentRevision = false; return new Response(null, { status: 404 }); }]
+  ]) {
+    response = reply;
+    paths.length = 0;
+    await assert.rejects(readSub2ApiSummary(account(), month, { ...helpers(), isCurrent: () => currentRevision }), { code });
+    assert.deepEqual(paths, ['/api/v1/auth/me', '/api/v1/check-in/status']);
+  }
+  paths.length = 0;
+  response = () => Response.json({ code: 401 });
+  const current = { ...account(), refreshToken: 'refresh-private', tokenExpiresAt: Date.now() + 3600000 };
+  await assert.rejects(readSub2ApiSummary(current, month, helpers()), { code: 'UPSTREAM_NON_JSON' });
+  assert.deepEqual(paths, ['/api/v1/auth/me', '/api/v1/check-in/status', '/api/v1/auth/refresh']);
+});
+
+test('custom status rejects invalid cycles and amounts and never forwards private error details', async t => {
+  const current = { ...account(), summaryCache: { checkin: { protocol: 'custom-checkin' } } };
+  let response;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.pathname.endsWith('/auth/me')) return ok({ id: 17, balance: 30 });
+    if (url.pathname.endsWith('/stats')) return ok({});
+    assert.equal(url.pathname, '/api/checkin/status');
+    return response;
+  });
+  const read = () => readSub2ApiSummary(current, month, helpers());
+  for (const change of [{ period_key: '2026-02-30' }, { period_key: '2026-1-2' }, { reset_hour: -1 },
+    { reset_hour: 24 }, { reset_hour: 1.5 }, { reset_hour: '12' }, { checked_in: 'false' },
+    { checked_in: undefined, can_checkin: undefined }, { amount: null }, { amount: -1 }, { amount: 'Infinity' }]) {
+    response = ok({ ...customStatus, ...change });
+    await assert.rejects(read(), { code: 'UPSTREAM_CHECKIN_SCHEMA' });
+  }
+  response = ok({ ...customStatus, checked_in: undefined, next_reset_at: customStatus.email });
+  const summary = await read();
+  assert.equal(summary.checkin.checkedInToday, true);
+  assert.doesNotMatch(JSON.stringify(summary), /private/);
+  response = Response.json({ code: 409, reason: 'detail-private', message: customStatus.email });
+  await assert.rejects(read(), error => {
+    assert.equal(error.code, 'SUB2API_REJECTED');
+    assert.equal(error.details.upstreamStatus, 200);
+    assert.doesNotMatch(error.message + JSON.stringify(upstreamDiagnostic(error)), /private/);
+    return true;
+  });
+});
+
+test('custom POST retries a business 401 once, after rotation, without a body or v1 headers', async t => {
+  const current = { ...account(), refreshToken: 'refresh-private', tokenExpiresAt: Date.now() + 3600000,
+    summaryCache: { checkin: { protocol: 'custom-checkin' } } };
+  const calls = [];
+  const options = helpers(async () => { calls.push('persist'); });
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url.pathname === '/api/v1/auth/refresh') {
+      calls.push('refresh');
+      assert.deepEqual(JSON.parse(init.body), { refresh_token: 'refresh-private' });
+      return ok({ access_token: 'rotated-private', refresh_token: 'new-refresh-private', expires_in: 3600 });
+    }
+    assert.equal(url.href, origin + '/api/checkin');
+    assert.equal(init.method, 'POST');
+    assert.equal(init.headers['Content-Type'], 'application/json');
+    assert.equal(init.headers['x-user-ui-request'], undefined);
+    assert.equal(init.body, undefined);
+    calls.push(init.headers.Authorization);
+    return calls.length === 1 ? Response.json({ code: 401 }) : ok({ amount: 50 });
+  });
+  assert.deepEqual(await submitSub2ApiCheckin(current, options), { amount: 50 });
+  assert.deepEqual(calls, ['Bearer access-private', 'refresh', 'persist', 'Bearer rotated-private']);
+  assert.equal(current.refreshToken, 'new-refresh-private');
+});
+
+test('custom success and both 409 variants require a subsequent period confirmation', async t => {
+  let response;
+  let signed;
+  let confirm;
+  let posts = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    switch (url.pathname) {
+      case '/api/v1/auth/me': return ok({ id: 17, balance: 90 });
+      case '/api/v1/check-in/status': return new Response(null, { status: 404 });
+      case '/api/checkin/status': return ok({ ...customStatus, checked_in: signed, can_checkin: !signed, balance: signed ? 140 : 90 });
+      case '/api/v1/usage/dashboard/stats': return ok({});
+      case '/api/checkin':
+        posts++;
+        signed = confirm;
+        return response;
+      default: assert.fail(url.pathname);
+    }
+  });
+  for (const [reply, duplicate, verified] of [
+    [ok({ amount: 50 }), false, true], [new Response(null, { status: 409 }), true, true],
+    [Response.json({ code: 409, message: '本轮已签到' }), true, true], [Response.json({ code: 409 }), true, false]
+  ]) {
+    response = reply;
+    signed = false;
+    confirm = verified;
+    const current = account();
+    const options = helpers();
+    const service = createCheckinService({
+      getAccount: () => current, now: () => Date.parse('2026-12-22T09:00:00+08:00'),
+      readSummary: async (item, month) => item.summaryCache = await readSub2ApiSummary(item, month, options),
+      submit: item => submitSub2ApiCheckin(item, options),
+      saveRecord: async (item, record) => { item.checkinHistory = [record]; return true; }
+    });
+    const result = await service.run(current.id);
+    assert.equal(result.status, verified ? 'confirmed' : 'pending');
+    assert.equal(result.date, '2026-12-21');
+    if (verified) {
+      assert.equal(result.reward, 50);
+      assert.equal(result.balanceBefore, 90);
+      assert.equal(result.balanceAfter, 140);
+      assert.equal(result.alreadyCheckedIn, duplicate);
+    }
+  }
+  assert.equal(posts, 4);
+});
+
+test('a queued check-in cannot submit after the site resets, even on a 401 retry', async t => {
+  const noon = Date.parse('2026-12-22T12:00:00+08:00');
+  let now = noon - 1000;
+  const current = { ...account(), refreshToken: 'refresh-private', tokenExpiresAt: Date.now() + 3600000 };
+  const options = helpers();
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls.push(url.pathname);
+    if (url.pathname.endsWith('/auth/refresh')) {
+      now = noon;
+      return ok({ access_token: 'rotated-private', expires_in: 3600 });
+    }
+    return Response.json({ code: 401 });
+  });
+  const service = createCheckinService({
+    getAccount: () => current, now: () => now,
+    readSummary: async () => {
+      current.summaryCache = { user: { quota: 90 }, checkin: { protocol: 'custom-checkin', available: true,
+        resetHour: 12, cycleDate: now < noon ? '2026-12-21' : '2026-12-22', checkedInToday: false, records: [] } };
+      return current.summaryCache;
+    },
+    submit: (item, assertCycle) => submitSub2ApiCheckin(item, { ...options, assertCycle }),
+    saveRecord: async () => true
+  });
+  const record = await service.run(current.id);
+  assert.equal(record.status, 'failed');
+  assert.match(record.message, /已跨过站点签到重置时间/);
+  assert.deepEqual(calls, ['/api/checkin', '/api/v1/auth/refresh']);
 });
 
 test('UI request headers match the exact allowed paths and subtrees regardless of query parameters', async t => {

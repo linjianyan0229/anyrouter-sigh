@@ -13,7 +13,8 @@ export function aggregateSummaries(results, month) {
   const summaries = included.map(result => result.summary);
   const checkins = summaries.filter(summary => summary.checkin?.available && summary.checkin.month === month);
   const issues = results.flatMap(result => {
-    const error = result.error || result.summary?.warning || result.summary?.checkin?.error;
+    const checkin = result.summary?.checkin;
+    const error = result.error || result.summary?.warning || (checkin?.protocol !== 'none' && checkin?.error);
     const diagnostic = result.diagnostic || result.summary?.diagnostic || result.summary?.checkin?.diagnostic;
     return error ? [{ accountId: result.account.id, accountName: result.account.name, error, ...(diagnostic ? { diagnostic } : {}) }] : [];
   });

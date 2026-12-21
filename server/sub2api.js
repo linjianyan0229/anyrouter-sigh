@@ -1,10 +1,12 @@
-import { checkinClock, checkinDisplay, checkinTimeZone } from './checkin.js';
+import { checkinClock, checkinDisplay, checkinTimeZone, validResetHour } from './checkin.js';
 import { retryAfterSeconds, upstreamGate, UpstreamError } from './upstream.js';
 
 // Usage history stores integer units, while balances and check-in rewards are already in USD.
 export const sub2ApiQuotaPerUnit = 1e9;
 
 const invalidCredentials = 'Sub2API 登录凭据已失效，请重新获取并更新 Refresh Token';
+const unauthorized = 'Sub2API 访问令牌已失效，请更新 Access Token 或补充 Refresh Token';
+const checkinUnavailable = '该 Sub2API 站点未检测到受支持的签到接口';
 
 function assertCurrent(account, { isCurrent }) {
   if (isCurrent && !isCurrent(account)) throw new UpstreamError('账号凭据已更新，请重新读取数据', 409, 'CREDENTIALS_CHANGED');
@@ -26,20 +28,24 @@ function publicText(value, account, token) {
 }
 
 export async function requestSub2ApiJson(account, route, options = {}) {
-  const { gate = upstreamGate, method = 'GET', token, body, timeoutMs = 20000 } = options;
-  const url = new URL(`/api/v1${route}`, account.origin);
-  if (method === 'GET') url.searchParams.set('timezone', checkinTimeZone);
+  const { gate = upstreamGate, method = 'GET', token, body, timeoutMs = 20000, jsonContentType } = options;
+  const absolute = route.startsWith('/api/');
+  const url = new URL(absolute ? route : `/api/v1${route}`, account.origin);
+  if (!absolute && method === 'GET') url.searchParams.set('timezone', checkinTimeZone);
   const headers = { Accept: 'application/json, text/plain, */*', 'Accept-Language': 'zh' };
   if (token) headers.Authorization = `Bearer ${token}`;
   const pathname = route.split('?', 1)[0];
   const isUsage = pathname === '/usage' || pathname.startsWith('/usage/');
   if (isUsage || pathname === '/auth/me' || pathname === '/user' || pathname.startsWith('/user/') ||
       pathname === '/keys' || pathname === '/groups/available') headers['x-user-ui-request'] = '1';
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const allowConflict = options.allowConflict && method === 'POST' && pathname === '/api/checkin';
+  if (body !== undefined || jsonContentType) headers['Content-Type'] = 'application/json';
   if (route === '/auth/refresh') headers.Accept = 'application/json';
 
   return gate.run(url.origin, async () => {
     assertCurrent(account, options);
+    // The origin queue or a token refresh may have delayed the POST past reset.
+    if (method === 'POST' && (pathname === '/api/checkin' || pathname === '/check-in')) options.assertCycle?.();
     let response;
     try {
       response = await fetch(url, {
@@ -49,8 +55,13 @@ export async function requestSub2ApiJson(account, route, options = {}) {
     } catch {
       throw new UpstreamError('连接 Sub2API 失败或超时，请检查站点地址和网络', 502, 'UPSTREAM_NETWORK');
     }
+    assertCurrent(account, options);
     const status = response.status;
     const details = { upstreamStatus: status, endpoint: url.pathname, observedAt: new Date().toISOString() };
+    if (allowConflict && status === 409) {
+      await response.body?.cancel();
+      return { already_checked_in: true };
+    }
     if (status === 429) {
       const seconds = retryAfterSeconds(response.headers.get('retry-after'));
       await response.body?.cancel();
@@ -59,7 +70,7 @@ export async function requestSub2ApiJson(account, route, options = {}) {
     }
     if (status === 401 || status === 403 || status >= 500 || (status >= 300 && status < 400)) {
       await response.body?.cancel();
-      if (status === 401) throw new UpstreamError('Sub2API 访问令牌已失效，请更新 Access Token 或补充 Refresh Token', 401, 'UPSTREAM_UNAUTHORIZED', details);
+      if (status === 401) throw new UpstreamError(unauthorized, 401, 'UPSTREAM_UNAUTHORIZED', details);
       if (status === 403) throw new UpstreamError('Sub2API 拒绝访问，请检查账号权限', 403, 'UPSTREAM_FORBIDDEN', details);
       if (status >= 500) throw new UpstreamError(`Sub2API 服务暂时不可用（HTTP ${status}）`, status, 'UPSTREAM_UNAVAILABLE', details);
       throw new UpstreamError('Sub2API 返回重定向，请检查站点地址', 502, 'UPSTREAM_REDIRECT', details);
@@ -68,15 +79,19 @@ export async function requestSub2ApiJson(account, route, options = {}) {
     try {
       result = await response.json();
     } catch (error) {
+      assertCurrent(account, options);
       if (error.name === 'TimeoutError' || error.name === 'AbortError') {
         throw new UpstreamError('读取 Sub2API 响应超时', 502, 'UPSTREAM_NETWORK', details);
       }
       throw new UpstreamError('Sub2API 返回了非 JSON 响应，请检查站点地址', 502, 'UPSTREAM_NON_JSON', details);
     }
     assertCurrent(account, options);
+    if (result?.code === 401) throw new UpstreamError(unauthorized, 401, 'UPSTREAM_UNAUTHORIZED', details);
+    if (allowConflict && result?.code === 409) return { already_checked_in: true };
     if (!response.ok || result?.code !== 0) {
-      // Usage errors may echo key names, addresses or other request metadata.
+      // These endpoints may echo key names, email addresses or other private metadata.
       if (isUsage) throw new UpstreamError('Sub2API 用量查询失败', response.ok ? 502 : status, 'SUB2API_REJECTED', details);
+      if (absolute) throw new UpstreamError('Sub2API 签到请求失败', response.ok ? 502 : status, 'SUB2API_REJECTED', details);
       const reason = publicText(result?.reason ?? result?.code, account, token);
       const message = publicText(result?.message, account, token) || '请求失败';
       throw new UpstreamError(`Sub2API ${message}（${reason || `HTTP ${status}`}）`, response.ok ? 502 : status,
@@ -158,6 +173,11 @@ function nonnegativeInteger(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
+function validDate(date) {
+  return typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) &&
+    new Date(date).toISOString().slice(0, 10) === date;
+}
+
 function toScaledQuota(value) {
   const amount = nonnegativeAmount(value);
   return amount === null ? null : nonnegativeInteger(Math.round(amount * sub2ApiQuotaPerUnit));
@@ -210,8 +230,7 @@ export async function readSub2ApiUsageTotals(account, { from, to }, helpers) {
   const days = new Map();
   for (const row of data.trend) {
     const date = row?.date;
-    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
-        new Date(date).toISOString().slice(0, 10) !== date) throw invalidTrend();
+    if (!validDate(date)) throw invalidTrend();
     if (date < range.start_date || date > range.end_date) continue;
     const rawQuota = toScaledQuota(row.actual_cost);
     const requestCount = nonnegativeInteger(row.requests);
@@ -223,8 +242,10 @@ export async function readSub2ApiUsageTotals(account, { from, to }, helpers) {
 }
 
 function calendarProjection(account, month, status, calendar) {
+  if (!status || !calendar || !Array.isArray(calendar.days ?? [])) {
+    throw new UpstreamError('Sub2API 签到数据格式无效', 502, 'UPSTREAM_CHECKIN_SCHEMA');
+  }
   const rewards = new Map();
-  const validDate = date => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date);
   for (const day of calendar.days ?? []) {
     if (validDate(day?.date) && day.date.slice(0, 7) === month) rewards.set(day.date, Number(day.reward_amount));
   }
@@ -239,13 +260,72 @@ function calendarProjection(account, month, status, calendar) {
   const records = [...rewards].map(([date, reward]) => ({ ...checkinDisplay(account, date), status: 'confirmed', reward }))
     .sort((a, b) => b.date.localeCompare(a.date));
   return {
-    available: true, month,
+    available: true, protocol: 'v1', month, resetHour: 0,
+    cycleDate: validDate(status.check_in_date) ? status.check_in_date : null,
     enabled: typeof status.enabled === 'boolean' ? status.enabled : null,
     checkedInToday: typeof status.checked_in_today === 'boolean' ? status.checked_in_today : null,
     todayRecord, records, checkinCount: records.length,
     totalCheckins: Number.isSafeInteger(status.total_check_in_days) ? status.total_check_in_days : null,
     totalQuota: records.reduce((sum, record) => sum + record.reward, 0)
   };
+}
+
+function customCheckinProjection(account, month, status) {
+  const { period_key: cycleDate, reset_hour: resetHour = 0, next_reset_at: nextResetAt, can_checkin: canCheckin } = status ?? {};
+  const checkedInToday = status?.checked_in ?? (typeof canCheckin === 'boolean' ? !canCheckin : null);
+  const reward = nonnegativeAmount(status?.amount);
+  if (!validDate(cycleDate) || !validResetHour(resetHour) ||
+      typeof checkedInToday !== 'boolean' || (checkedInToday && reward === null)) {
+    throw new UpstreamError('Sub2API 自定义签到数据格式无效', 502, 'UPSTREAM_CHECKIN_SCHEMA');
+  }
+
+  // This endpoint only knows the current cycle. Keep confirmed history in its original month.
+  const byDate = new Map();
+  for (const item of account.checkinHistory ?? []) {
+    if (item.status !== 'confirmed' || typeof item.date !== 'string' || item.date.slice(0, 7) !== month) continue;
+    const record = { date: item.date, reward: item.reward, status: 'confirmed' };
+    if (item.balanceBefore !== undefined) record.balanceBefore = item.balanceBefore;
+    if (item.balanceAfter !== undefined) record.balanceAfter = item.balanceAfter;
+    byDate.set(item.date, record);
+  }
+  const todayRecord = checkedInToday ? { date: cycleDate, reward } : null;
+  if (todayRecord && cycleDate.slice(0, 7) === month) {
+    byDate.set(cycleDate, { ...byDate.get(cycleDate), ...todayRecord, status: 'confirmed' });
+  }
+  const records = [...byDate.values()].sort((a, b) => b.date.localeCompare(a.date));
+  const validResetTime = typeof nextResetAt === 'string' && /^[\dT:.+Z-]+$/.test(nextResetAt) && Number.isFinite(Date.parse(nextResetAt));
+  return {
+    available: true, protocol: 'custom-checkin', month, enabled: true, checkedInToday, cycleDate, resetHour,
+    nextResetAt: validResetTime ? nextResetAt : null,
+    todayRecord, records, checkinCount: records.length, totalCheckins: null,
+    totalQuota: records.reduce((sum, record) => sum + (record.reward ?? 0), 0)
+  };
+}
+
+function isNotFoundError(error) {
+  // A missing token refresh endpoint, a business code or a failed body read isn't a missing check-in API.
+  return ['SUB2API_REJECTED', 'UPSTREAM_NON_JSON'].includes(error.code) &&
+    [404, 405].includes(error.details?.upstreamStatus) &&
+    ['/api/v1/check-in/status', '/api/v1/check-in/calendar', '/api/checkin/status'].includes(error.details.endpoint);
+}
+
+async function readCheckin(account, month, helpers) {
+  const preferred = account.summaryCache?.checkin?.protocol;
+  const protocols = preferred === 'custom-checkin' ? ['custom-checkin', 'v1'] : ['v1', 'custom-checkin'];
+  for (const protocol of protocols) {
+    try {
+      if (protocol === 'custom-checkin') {
+        const status = await authorizedSub2ApiRequest(account, '/api/checkin/status', { ...helpers, jsonContentType: true });
+        return { checkin: customCheckinProjection(account, month, status), balance: status.balance };
+      }
+      const status = await authorizedSub2ApiRequest(account, '/check-in/status', helpers);
+      const calendar = await authorizedSub2ApiRequest(account, `/check-in/calendar?month=${encodeURIComponent(month)}`, helpers);
+      return { checkin: calendarProjection(account, month, status, calendar), balance: status.balance };
+    } catch (error) {
+      if (!isNotFoundError(error)) throw error;
+    }
+  }
+  return { checkin: { available: false, protocol: 'none', enabled: false, month, resetHour: 0, records: [], error: checkinUnavailable } };
 }
 
 export async function readSub2ApiSummary(account, month, helpers) {
@@ -259,10 +339,9 @@ export async function readSub2ApiSummary(account, month, helpers) {
     account.userId = userId;
     await saveAccount(account, helpers);
   }
-  const status = await authorizedSub2ApiRequest(account, '/check-in/status', helpers);
-  const calendar = await authorizedSub2ApiRequest(account, `/check-in/calendar?month=${encodeURIComponent(month)}`, helpers);
-  const balance = status?.balance ?? me.balance;
-  if (!status || !calendar || !Array.isArray(calendar.days ?? []) || balance == null || !Number.isFinite(Number(balance))) {
+  const { checkin, balance: statusBalance } = await readCheckin(account, month, helpers);
+  const balance = statusBalance ?? me.balance;
+  if (balance == null || !Number.isFinite(Number(balance))) {
     throw new UpstreamError('Sub2API 余额或签到数据格式无效', 502, 'UPSTREAM_CHECKIN_SCHEMA');
   }
   let stats;
@@ -272,18 +351,24 @@ export async function readSub2ApiSummary(account, month, helpers) {
     if (error.code === 'CREDENTIALS_CHANGED' || error.code === 'UPSTREAM_RATE_LIMITED') throw error;
     // Some sites expose balances and check-ins without dashboard statistics.
   }
+  const username = publicText(me.username || me.email || '', account);
   return {
     accountId: account.id, authSource: 'sub2api', fetchedAt: new Date().toISOString(),
     user: {
-      id: userId, username: publicText(me.username || me.email || '', account), group: '',
+      id: userId, username: checkin.protocol === 'custom-checkin' && username.includes('@') ? '' : username, group: '',
       status: typeof me.status === 'string' ? publicText(me.status, account) : Number.isFinite(me.status) ? me.status : null,
       quota: Number(balance), usedQuota: nonnegativeAmount(stats?.total_actual_cost),
       requestCount: nonnegativeInteger(stats?.total_requests), quotaPerUnit: 1
     },
-    checkin: calendarProjection(account, month, status, calendar)
+    checkin
   };
 }
 
-export function submitSub2ApiCheckin(account, helpers) {
+export async function submitSub2ApiCheckin(account, helpers) {
+  const protocol = account.summaryCache?.checkin?.protocol;
+  if (protocol === 'none') throw new UpstreamError(checkinUnavailable, 400, 'CHECKIN_UNAVAILABLE');
+  if (protocol === 'custom-checkin') {
+    return authorizedSub2ApiRequest(account, '/api/checkin', { ...helpers, method: 'POST', jsonContentType: true, allowConflict: true });
+  }
   return authorizedSub2ApiRequest(account, '/check-in', { ...helpers, method: 'POST' });
 }

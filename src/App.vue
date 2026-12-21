@@ -259,7 +259,7 @@
                         <strong>{{ number(summary.user.requestCount) }}</strong>
                       </div>
                       <div class="hero-stat-item">
-                        <span>今日签到状态</span>
+                        <span>{{ checkinPeriod }}签到状态</span>
                         <strong>{{ checkinTodayLabel }}</strong>
                       </div>
                     </div>
@@ -272,7 +272,7 @@
                           <span class="bento-icon-badge emerald"><el-icon><Calendar /></el-icon></span>
                           本月签到完成度
                         </span>
-                        <el-tag size="small" :type="summary.checkin?.checkedInToday ? 'success' : 'info'" effect="light" round>{{ checkinTodayLabel }}</el-tag>
+                        <el-tag size="small" :type="checkinProgressPercent === 100 ? 'success' : 'info'" effect="light" round>{{ checkinTodayLabel }}</el-tag>
                       </div>
                       <div class="bento-big-row">
                         <strong>{{ summary.checkin?.checkinCount ?? '—' }}<small v-if="summary.checkin?.checkinCount != null">次签到</small></strong>
@@ -356,7 +356,7 @@
                       <div class="spec-row" v-else><span>用户套餐分组</span><strong>{{ summary.user.group || '—' }}</strong></div>
                       <div class="spec-row"><span>额度换算比例</span><strong>{{ summary.user.quotaPerUnit ? `1 / ${number(summary.user.quotaPerUnit)}` : '未获取' }}</strong></div>
                       <div class="spec-row"><span>认证方式</span><strong>{{ authLabel(summary.authSource) }}</strong></div>
-                      <div class="spec-row"><span>今日签到</span><el-tag size="small" :type="summary.checkin?.checkedInToday ? 'success' : 'info'" effect="light">{{ checkinTodayLabel }}</el-tag></div>
+                      <div class="spec-row"><span>{{ checkinPeriod }}签到</span><el-tag size="small" :type="checkedInCount ? 'success' : 'info'" effect="light">{{ checkinTodayLabel }}</el-tag></div>
                     </div>
                   </article>
 
@@ -381,7 +381,7 @@
                         <span class="feed-reward">+{{ currency(record.reward) }}</span>
                       </div>
                     </div>
-                    <el-empty v-else :description="summary.checkin?.available ? '本月暂无签到记录' : '暂时无法读取签到信息'" :image-size="64" />
+                    <el-empty v-else :description="summary.checkin?.protocol === 'none' ? '站点不支持签到' : summary.checkin?.available ? '本月暂无签到记录' : '暂时无法读取签到信息'" :image-size="64" />
                   </article>
                 </section>
 
@@ -473,11 +473,13 @@
                       style="align-self: flex-start; margin-top: 6px"
                     >打开站点手动验证</el-button>
 
-                    <button type="button" class="account-schedule-btn" :aria-label="account.name + ' 签到设置'" @click="openCheckinSettings(account)">
+                    <div v-if="account.summary?.checkin?.protocol === 'none'" class="account-meta-line">站点不支持签到</div>
+                    <button v-else type="button" class="account-schedule-btn" :aria-label="account.name + ' 签到设置'" @click="openCheckinSettings(account)">
                       <span class="schedule-btn-icon"><el-icon><Clock /></el-icon></span>
                       <div>
                         <strong>{{ account.checkinSchedule?.enabled ? '每日 ' + account.checkinSchedule.time + ' 自动签到' : '定时签到未开启' }}</strong>
-                        <small>{{ account.todayCheckin?.status === 'confirmed' ? '今日已签到 · 点击调整计划' : '点击配置北京时间签到计划' }}</small>
+                        <small v-if="account.todayCheckin?.status === 'confirmed'">{{ account.summary?.checkin?.resetHour ? '本周期' : '今日' }}已签到 · 点击调整计划</small>
+                        <small v-else>点击配置北京时间签到计划</small>
                       </div>
                       <el-icon class="schedule-btn-arrow"><ArrowRight /></el-icon>
                     </button>
@@ -583,7 +585,7 @@
                 <div class="checkin-progress-panel">
                   <div class="checkin-progress-top">
                     <div>
-                      <span><el-icon><CircleCheck /></el-icon>今日签到完成进度 · 北京时间</span>
+                      <span><el-icon><CircleCheck /></el-icon>{{ checkinPeriod }}签到完成进度 · 北京时间</span>
                       <strong style="display: block; margin-top: 8px">{{ checkinTodayLabel }}</strong>
                     </div>
                     <strong>{{ checkinProgressPercent }}%</strong>
@@ -840,7 +842,7 @@ const pageDescription = computed(() => ({
   overview: '掌握多账号可用余额、累计消耗与本月签到动态。',
   accounts: '集中管理站点凭据、同步健康度与自动签到调度。',
   requests: '通过热力图洞察每日/周/月额度消耗、请求频次与调用明细。',
-  checkins: '实时触发今日签到，核对奖励入账与前后额度变动。',
+  checkins: '实时触发签到，核对奖励入账与前后额度变动。',
   updates: '检测官方新版本、查看变更日志并执行安全一键升级。'
 })[activeView.value]);
 const currentMonth = computed(() => localDateKey(new Date()).slice(0, 7));
@@ -856,13 +858,16 @@ const pagedCheckinRecords = computed(() => {
 });
 const shownIssues = computed(() => activeView.value === 'requests' ? logIssues.value : summary.value?.issues || []);
 
-const checkedInCount = computed(() => visibleAccounts.value.filter(account => account.todayCheckin?.status === 'confirmed').length);
+const checkinAccounts = computed(() => visibleAccounts.value.filter(account => account.summary?.checkin?.protocol !== 'none'));
+const checkinPeriod = computed(() => checkinAccounts.value.some(account => account.summary?.checkin?.resetHour > 0) ? '本周期' : '今日');
+const checkedInCount = computed(() => checkinAccounts.value.filter(account => account.todayCheckin?.status === 'confirmed').length);
 const checkinTodayLabel = computed(() => {
-  if (!activeAccountId.value) return checkedInCount.value + ' / ' + accounts.value.length + ' 个账号已签到';
-  return checkedInCount.value ? '今日已签到' : '今日未签到';
+  if (!checkinAccounts.value.length && visibleAccounts.value.length) return '不支持签到';
+  if (!activeAccountId.value) return checkedInCount.value + ' / ' + checkinAccounts.value.length + ' 个账号已签到';
+  return checkinPeriod.value + (checkedInCount.value ? '已签到' : '未签到');
 });
 const checkinProgressPercent = computed(() => {
-  const total = visibleAccounts.value.length;
+  const total = checkinAccounts.value.length;
   return total ? Math.round((checkedInCount.value / total) * 100) : 0;
 });
 const accountHealthPercent = computed(() => {
@@ -870,7 +875,7 @@ const accountHealthPercent = computed(() => {
   return total ? Math.round(((summary.value?.loadedAccountCount || 0) / total) * 100) : 0;
 });
 const connectedAccountCount = computed(() => visibleAccounts.value.filter(account => !account.lastSyncError && account.summary).length);
-const scheduledAccountCount = computed(() => visibleAccounts.value.filter(account => account.checkinSchedule?.enabled).length);
+const scheduledAccountCount = computed(() => checkinAccounts.value.filter(account => account.checkinSchedule?.enabled).length);
 const portfolioTotalQuota = computed(() => {
   const values = visibleAccounts.value.map(account => account.summary?.user?.quota).filter(val => typeof val === 'number' && Number.isFinite(val));
   return values.length ? values.reduce((sum, val) => sum + val, 0) : null;
@@ -1076,18 +1081,23 @@ async function runCheckin(account) {
   try {
     const { result } = await api('/api/accounts/' + encodeURIComponent(account.id) + '/checkin', { method: 'POST' });
     await loadSummary('snapshot');
-    if (result.status === 'confirmed') ElMessage.success(account.name + ' · 今日签到已确认' + (result.reward == null ? '' : ' +' + currency(result.reward)));
+    if (result.status === 'confirmed') ElMessage.success(account.name + ' · 签到已确认' + (result.reward == null ? '' : ' +' + currency(result.reward)));
     else ElMessage.warning(result.message || '签到结果待确认');
   } catch (error) { ElMessage.error(error.message); }
   finally { signingAccounts.value = signingAccounts.value.filter(id => id !== account.id); }
 }
 async function pollCheckins() {
   if (!authenticated.value || savingSettings.value || savingCheckinSettings.value || refreshing.value || loadingSummary.value || signingAccounts.value.length) return;
-  const previous = accounts.value.map(account => account.todayCheckin?.confirmedAt || '').join('|');
+  const previous = new Map(accounts.value.map(account => [account.id, account.todayCheckin]));
   try {
     await loadSettings();
-    const current = accounts.value.map(account => account.todayCheckin?.confirmedAt || '').join('|');
-    if (previous !== current) await loadSummary('snapshot');
+    const reset = visibleAccounts.value.some(account => account.summary?.checkin?.resetHour > 0 &&
+      previous.get(account.id)?.date !== account.todayCheckin?.date);
+    if (reset) await loadSummary();
+    else if (previous.size !== accounts.value.length || accounts.value.some(account =>
+      previous.get(account.id)?.confirmedAt !== account.todayCheckin?.confirmedAt)) {
+      await loadSummary('snapshot');
+    }
   } catch { /* Retry on next poll */ }
 }
 async function loadSummary(mode = 'auto') {

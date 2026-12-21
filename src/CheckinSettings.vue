@@ -36,11 +36,12 @@
           <el-icon><Clock /></el-icon>
           <Transition name="status" mode="out-in"><span :key="previewText">{{ previewText }}</span></Transition>
         </div>
+        <p v-if="resetTime" class="schedule-help">该站点每日北京时间 {{ resetTime }} 重置签到周期，建议将自动签到时间设在 {{ resetTime }} 之后。</p>
       </div>
 
       <p class="schedule-help">
         <el-icon><InfoFilled /></el-icon>
-        <span>需保持本地服务运行。服务启动时会自动补签当天错过的任务，失败后每 5 分钟重试。</span>
+        <span>需保持本地服务运行。服务启动时会自动补签{{ resetTime ? '本周期' : '当天' }}错过的任务，失败后每 5 分钟重试。</span>
       </p>
     </el-form>
 
@@ -66,6 +67,10 @@ const visible = computed({
   set: value => emit('update:modelValue', value)
 });
 const previewText = computed(() => draft.enabled ? '每天 ' + (draft.time || '—') + ' · 北京时间' : '定时签到已关闭');
+const resetTime = computed(() => {
+  const hour = props.account?.summary?.checkin?.resetHour;
+  return hour > 0 ? String(hour).padStart(2, '0') + ':00' : '';
+});
 
 watch([() => props.modelValue, () => props.account?.id], () => {
   if (!props.modelValue) return;

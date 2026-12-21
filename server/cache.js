@@ -1,4 +1,4 @@
-import { checkinClock } from './checkin.js';
+import { accountResetHour, checkinClock, checkinCycleDate } from './checkin.js';
 
 // Only successful reads are reusable. Forced reads still join a matching in-flight request.
 export function createReadCache({ ttlMs = 0, limit = 32, clock = Date.now } = {}) {
@@ -28,7 +28,11 @@ export function summarySnapshot(account, month, now = Date.now()) {
   const cached = account.summaryCache;
   const fetched = Date.parse(cached?.fetchedAt);
   const sameMonth = cached?.checkin?.month === month;
-  const fresh = sameMonth && fetched <= now && now - fetched < summaryTtlMs &&
+  const resetHour = accountResetHour(account);
+  const cycleDate = checkinCycleDate(now, resetHour);
+  const sameCycle = Number.isFinite(fetched) && checkinCycleDate(fetched, resetHour) === cycleDate &&
+    (cached.checkin?.protocol !== 'custom-checkin' || !cached.checkin.cycleDate || cached.checkin.cycleDate === cycleDate);
+  const fresh = sameMonth && sameCycle && fetched <= now && now - fetched < summaryTtlMs &&
     checkinClock(fetched).date === checkinClock(now).date;
   const error = account.lastSyncError;
   const diagnostic = error ? account.lastSyncDiagnostic : null;
@@ -41,13 +45,17 @@ export function summarySnapshot(account, month, now = Date.now()) {
   const summary = { ...cached, cached: true };
   if (!sameMonth) {
     summary.checkin = { month, available: false, records: [] };
-  } else if (account.checkinHistory?.length && cached.checkin.available) {
+  } else if (account.checkinHistory?.length && cached.checkin?.available) {
     // Local confirmation is persisted after the upstream snapshot used to verify a check-in.
     const confirmed = new Map(account.checkinHistory.filter(item => item.status === 'confirmed').map(item => [item.date, item]));
     summary.checkin = { ...cached.checkin, records: cached.checkin.records.map(record => {
       const saved = confirmed.get(record.date);
       return saved ? { ...record, balanceBefore: saved.balanceBefore, balanceAfter: saved.balanceAfter } : record;
     }) };
+  }
+  if (sameMonth && !sameCycle && summary.checkin?.available) {
+    // Preserve the month's history, but never present a previous cycle as the current one.
+    summary.checkin = { ...summary.checkin, checkedInToday: null, todayRecord: null };
   }
   if (error) {
     summary.warning = error;

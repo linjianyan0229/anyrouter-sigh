@@ -38,6 +38,58 @@ test('freshness expires at five minutes, at Beijing midnight and on month change
   assert.equal(other.summary.user.quota, 12);
 });
 
+test('a noon reset invalidates a one-second-old snapshot, keeps history and refreshes once', async () => {
+  const noon = Date.parse('2026-12-22T12:00:00+08:00');
+  const account = saved(noon - 1000);
+  const record = { date: '2026-12-21', reward: 50 };
+  const checkin = { ...account.summaryCache.checkin, protocol: 'custom-checkin', resetHour: 12,
+    cycleDate: record.date, todayRecord: record, checkedInToday: true, records: [record] };
+  account.summaryCache.checkin = checkin;
+  assert.equal(summarySnapshot(account, month, noon - 1).needsRefresh, false);
+  const snapshot = summarySnapshot(account, month, noon);
+  assert.equal(snapshot.needsRefresh, true);
+  assert.equal(snapshot.summary.checkin.checkedInToday, null);
+  assert.equal(snapshot.summary.checkin.todayRecord, null);
+  assert.deepEqual(snapshot.summary.checkin.records, [record]);
+  assert.equal(account.summaryCache.checkin.checkedInToday, true);
+  assert.equal(aggregateSummaries([snapshot], month).checkin.checkedInAccountCount, 0);
+
+  // A status fetched before noon may be followed by a slower stats request finishing after noon.
+  account.summaryCache.fetchedAt = new Date(noon).toISOString();
+  assert.equal(summarySnapshot(account, month, noon).needsRefresh, true);
+  let reads = 0;
+  const read = createSummaryReader(async item => {
+    reads++;
+    item.summaryCache.checkin = { ...checkin, cycleDate: '2026-12-22', checkedInToday: false, todayRecord: null };
+    return item.summaryCache;
+  }, () => noon);
+  assert.equal((await read(account, month)).summary.checkin.checkedInToday, false);
+  assert.equal((await read(account, month)).needsRefresh, false);
+  assert.equal(reads, 1);
+});
+
+test('Beijing midnight still invalidates the balance while retaining an active noon cycle', () => {
+  const midnight = Date.parse('2026-12-22T00:00:00+08:00');
+  const account = saved(midnight - 1000);
+  Object.assign(account.summaryCache.checkin, { protocol: 'custom-checkin', resetHour: 12,
+    cycleDate: '2026-12-21', checkedInToday: true });
+  const snapshot = summarySnapshot(account, month, midnight);
+  assert.equal(snapshot.needsRefresh, true);
+  assert.equal(snapshot.summary.checkin.checkedInToday, true);
+});
+
+test('accounts without a check-in API remain healthy in the balance aggregate', () => {
+  const account = saved();
+  account.summaryCache.checkin = { available: false, enabled: false, protocol: 'none', month, records: [], error: '未检测到签到接口' };
+  const snapshot = summarySnapshot(account, month, now);
+  assert.equal(snapshot.needsRefresh, false);
+  const result = aggregateSummaries([snapshot], month);
+  assert.equal(result.partial, false);
+  assert.deepEqual(result.issues, []);
+  assert.equal(result.user.quota, 12);
+  assert.equal(result.checkin.accountCount, 0);
+});
+
 test('cached check-in records reflect the locally confirmed balance without another upstream read', () => {
   const account = saved();
   account.checkinHistory = [{ date: '2026-12-01', status: 'confirmed', balanceBefore: 5, balanceAfter: 12 }];
