@@ -116,9 +116,25 @@
     <el-card v-if="statistics?.accounts.length" class="table-card usage-accounts-card" shadow="never" v-loading="loading">
       <div class="table-topline">
         <h2>账号消耗对比 · {{ metricLabels[activeMetric] }}</h2>
-        <span>{{ statistics.accounts.length }} 个账号 · 点击行可下钻至单账号</span>
+        <span>{{ statistics.accounts.length }} 个账号 · {{ isMobile ? '点击卡片可下钻至单账号' : '点击行可下钻至单账号' }}</span>
       </div>
-      <el-table :data="statistics.accounts" stripe class="usage-account-table" @row-click="row => $emit('select-account', row.accountId)">
+      <div v-if="isMobile" class="usage-account-mobile-list">
+        <button v-for="row in statistics.accounts" :key="row.accountId" type="button" class="usage-account-mobile-card" @click="$emit('select-account', row.accountId)">
+          <span class="usage-account-mobile-head">
+            <strong>{{ row.accountName }}</strong>
+            <el-tag size="small" :type="accountComplete(row) ? 'success' : 'warning'" effect="light" round>{{ accountComplete(row) ? '完整' : '部分' }}</el-tag>
+          </span>
+          <span class="usage-account-mobile-values">
+            <span><small>今日</small><strong>{{ metricValue(row.today) }}</strong></span>
+            <span><small>本周</small><strong>{{ metricValue(row.week) }}</strong></span>
+            <span><small>本月</small><strong>{{ metricValue(row.month) }}</strong></span>
+            <span><small>所选日期 · {{ selectedDate }}</small><strong>{{ metricValue(row.selected) }}</strong></span>
+          </span>
+          <span class="usage-account-mobile-range"><span>所选范围</span><strong>{{ metricValue(row.range) }}</strong></span>
+          <span class="usage-mini-bar"><i :style="{ width: rangeSharePercent(row.range[activeMetric]) + '%' }"></i></span>
+        </button>
+      </div>
+      <el-table v-else :data="statistics.accounts" stripe class="usage-account-table" @row-click="row => $emit('select-account', row.accountId)">
         <el-table-column prop="accountName" label="账号" min-width="140" show-overflow-tooltip />
         <el-table-column v-for="period in periods" :key="period.key" :label="period.label" min-width="135" align="right">
           <template #default="{ row }">{{ metricValue(row[period.key]) }}</template>
@@ -162,7 +178,7 @@ import {
 
 use([HeatmapChart, GridComponent, TooltipComponent, VisualMapComponent, CanvasRenderer]);
 
-const props = defineProps({ statistics: Object, loading: Boolean, error: String, selectedDate: String });
+const props = defineProps({ statistics: Object, loading: Boolean, error: String, selectedDate: String, isMobile: Boolean });
 const emit = defineEmits(['update:selectedDate', 'view-day', 'select-account']);
 
 const granularity = ref('daily');
@@ -465,6 +481,15 @@ onUnmounted(() => {
 .usage-period-row.is-today .usage-period-right span { color: #9ea8c3; }
 
 .usage-accounts-card { margin-bottom: 0; }
+.usage-account-mobile-list { display: grid; gap: 10px; padding-bottom: 12px; }
+.usage-account-mobile-card { display: grid; gap: 12px; width: 100%; padding: 14px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface-soft); color: var(--ink); text-align: left; cursor: pointer; }
+.usage-account-mobile-head, .usage-account-mobile-range { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.usage-account-mobile-head > strong { min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+.usage-account-mobile-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.usage-account-mobile-values > span { display: grid; gap: 3px; min-width: 0; }
+.usage-account-mobile-values small, .usage-account-mobile-range > span { color: var(--muted); font-size: 10px; }
+.usage-account-mobile-values strong, .usage-account-mobile-range strong { overflow-wrap: anywhere; font-size: 12px; font-variant-numeric: tabular-nums; }
+.usage-account-mobile-range strong { color: var(--accent); }
 .usage-account-table :deep(.el-table__row) { cursor: pointer; }
 .usage-range-cell { display: inline-flex; flex-direction: column; align-items: flex-end; gap: 5px; width: 100%; }
 .usage-row-total { color: var(--accent); font-weight: 700; }

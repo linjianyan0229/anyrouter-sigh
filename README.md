@@ -13,7 +13,8 @@ AnyRouter / New-API 和 Sub2API 多账号数据面板，使用 Vue 3、Element P
 - 服务端识别当前 `acw_sc__v2` JS 验证页，从本次响应生成验证 Cookie，并最多重试一次。
 - AnyRouter 支持个人访问令牌和验证 Cookie，旧账号的 `new_api_refresh` 仍可用于获取短期会话令牌。
 - 各账号的凭据和监控缓存使用 AES-256-GCM 加密后保存在 `data/credentials.enc`。
-- 首次启动自动生成本地管理密码和加密密钥，并写入被 Git 忽略的 `.env`。
+- 管理台使用账号和密码登录。管理账号默认为 `admin`，可通过 `ADMIN_USERNAME` 修改。首次启动自动生成管理密码和加密密钥，并写入被 Git 忽略的 `.env`。
+- 管理会话保存在数据目录的 `sessions.json`，仅存 Token 的 SHA-256 摘要。会话没有服务端过期时间，主动退出会吊销当前设备会话，修改管理账号、密码或 `APP_SECRET` 会使所有旧会话失效。
 
 个人访问令牌的权限由 AnyRouter 站点决定。令牌具备相应读取权限时，面板直接查询所选账号的资料、签到摘要和 self 请求记录，不请求请求正文。每个账号可开启每日自动签到并独立设置时间，也可点击“立即签到”。已保存的旧版单账号凭据会在读取时迁移为一个账号。
 
@@ -28,7 +29,7 @@ npm install
 npm run dev
 ```
 
-打开 `http://127.0.0.1:5173`。首次启动时，Node 服务会在终端显示一次管理密码，并将其保存在 `.env`。之后可从 `.env` 的 `ADMIN_PASSWORD` 查阅。开发模式需要同时运行 Vite 和 Node 服务。
+打开 `http://127.0.0.1:5173`。首次启动时，Node 服务会在终端显示一次管理密码，并将其保存在 `.env`。默认管理账号为 `admin`，之后可在 `.env` 查看或修改 `ADMIN_USERNAME` 和 `ADMIN_PASSWORD`。开发模式需要同时运行 Vite 和 Node 服务。
 
 生产构建：
 
@@ -49,7 +50,9 @@ docker compose up -d --build
 docker compose logs anyrouter
 ```
 
-默认入口为 `http://127.0.0.1:3000`。首次启动会生成管理密码，在日志中显示一次，随后保存在数据卷的 `/app/data/runtime.env`。账号、签到计划和历史记录保存在同一个命名数据卷。容器重建时会读取已保存的密钥。已有 `.env` 中的 ADMIN_PASSWORD 和 APP_SECRET 会被传入容器。
+默认入口为 `http://127.0.0.1:3000`。首次启动会生成管理密码，在日志中显示一次，随后保存在数据卷的 `/app/data/runtime.env`。管理账号默认为 `admin`，也可通过 `ADMIN_USERNAME` 配置。账号、签到计划、历史记录和 `sessions.json` 保存在同一个命名数据卷，容器重建或更新时会保留登录会话。已有 `.env` 中的 `ADMIN_USERNAME`、`ADMIN_PASSWORD` 和 `APP_SECRET` 会被传入容器。
+
+Web 登录使用 HttpOnly Cookie，不会把会话 Token 写入浏览器本地存储。会话在服务器重启后继续有效，直到主动退出或修改管理账号、密码、`APP_SECRET`。Sulmate 等生产部署若宿主机 `verify.py` 仍以 `{ password }` 请求登录，需同步改为发送 `{ username, password }`。不要通过放宽公网登录接口来兼容旧验收脚本。
 
 需要自定义配置时，复制 `.env.example` 为 `.env`。PORT 控制宿主机端口，BIND_ADDRESS 控制宿主机监听地址，容器内部固定监听 3000。服务器需要通过外部地址访问时设置 BIND_ADDRESS=0.0.0.0。UPSTREAM_PROXY 可以填写服务器可达的 HTTP(S) 代理。使用宿主机代理时填写 `http://host.docker.internal:7890`，代理需允许容器网络连接。
 

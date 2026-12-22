@@ -1,6 +1,6 @@
 import dotenv from 'dotenv';
 import express from 'express';
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { ProxyAgent, setGlobalDispatcher } from 'undici';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -17,6 +17,7 @@ import { checkinClock, createCheckinService, normalizeCheckinSchedule, checkinDi
 import { createUsageService, buildUsageStatistics, requiredUsageDates, supportsUsage, usageDateStart } from './usage.js';
 import { createUpdateService, compareVersions } from './update.js';
 import { launchNativeUpdater } from './native-updater.js';
+import { createLocalAuth, createSessionStore, validateAdminUsername } from './auth.js';
 
 const serverDirectory = path.dirname(fileURLToPath(import.meta.url));
 const projectDirectory = path.resolve(serverDirectory, '..');
@@ -35,6 +36,8 @@ for (const [name, value] of Object.entries(dotenv.parse(environmentText))) {
 const generatedEnvironment = {};
 if (!process.env.ADMIN_PASSWORD) generatedEnvironment.ADMIN_PASSWORD = randomBytes(24).toString('base64url');
 if (!process.env.APP_SECRET) generatedEnvironment.APP_SECRET = randomBytes(32).toString('hex');
+if (!process.env.ADMIN_USERNAME?.trim()) process.env.ADMIN_USERNAME = 'admin';
+const adminUsername = validateAdminUsername(process.env.ADMIN_USERNAME);
 const environmentToSave = environmentExists ? generatedEnvironment : {
   ADMIN_PASSWORD: generatedEnvironment.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD,
   APP_SECRET: generatedEnvironment.APP_SECRET || process.env.APP_SECRET
@@ -74,10 +77,6 @@ const updateService = await createUpdateService({
   directory: dataDirectory, currentVersion, currentRevision: process.env.APP_REVISION || '', mode: updateMode,
   launchNative: job => launchNativeUpdater({ projectDirectory, directory: dataDirectory, envFile: envPath, host, port, job }, shutdown)
 });
-const sessionCookieName = 'anyrouter_insights_session';
-const sessionLifetimeMs = 8 * 60 * 60 * 1000;
-const sessions = new Map();
-const loginAttempts = new Map();
 const vaultStore = createVaultStore(dataDirectory, process.env.APP_SECRET || '');
 let vaultState = await vaultStore.read();
 const intervalMs = Number(process.env.UPSTREAM_INTERVAL_MS || 3000);
@@ -112,6 +111,19 @@ if (!process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD.length < 12) {
 }
 if (!process.env.APP_SECRET || process.env.APP_SECRET.length < 32) {
   throw new Error('请在 .env 中设置至少 32 位的 APP_SECRET');
+}
+const sessionStore = await createSessionStore({ directory: dataDirectory, username: adminUsername,
+  password: process.env.ADMIN_PASSWORD, secret: process.env.APP_SECRET });
+const localAuth = createLocalAuth({ sessionStore, username: adminUsername, password: process.env.ADMIN_PASSWORD, isLocalRequest });
+const requireSession = localAuth.requireSession;
+function isLocalRequest(request) {
+  const remoteAddress = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress);
+  const localHost = ['127.0.0.1', 'localhost', '[::1]'].includes(request.hostname);
+  const forwardedProtocol = String(request.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  const protocol = request.secure || forwardedProtocol === 'https' ? 'https' : 'http';
+  const sameOrigin = !request.headers.origin || request.headers.origin === protocol + '://' + request.headers.host;
+  const sameSite = !request.headers['sec-fetch-site'] || ['same-origin', 'same-site', 'none'].includes(request.headers['sec-fetch-site']);
+  return remoteAddress && localHost && sameOrigin && sameSite;
 }
 
 async function persistState(nextState, expectedState) {
@@ -282,34 +294,6 @@ async function persistUsageHistory(expectedAccount, days, updatedAt) {
   return operation;
 }
 
-function hash(value) {
-  return createHash('sha256').update(value).digest('hex');
-}
-
-function passwordMatches(value) {
-  const supplied = Buffer.from(hash(value));
-  const expected = Buffer.from(hash(process.env.ADMIN_PASSWORD));
-  return timingSafeEqual(supplied, expected);
-}
-
-function readSessionCookie(request) {
-  const cookieHeader = request.headers.cookie || '';
-  const match = cookieHeader.match(new RegExp(`(?:^|;\\s*)${sessionCookieName}=([^;]+)`));
-  return match?.[1] || '';
-}
-
-function requireSession(request, response, next) {
-  response.setHeader('Cache-Control', 'no-store');
-  const value = readSessionCookie(request);
-  const key = value ? hash(value) : '';
-  const expiresAt = sessions.get(key);
-  if (!expiresAt || expiresAt <= Date.now()) {
-    sessions.delete(key);
-    return response.status(401).json({ error: '管理会话已失效，请重新登录', code: 'LOCAL_SESSION_REQUIRED' });
-  }
-  next();
-}
-
 function parseTokenExpiry(data) {
   const rawExpiry = data?.access_token_expires_at ?? data?.access_expires_at ?? data?.expires_at ?? data?.token_expires_at;
   if (Number.isFinite(Number(rawExpiry))) {
@@ -438,47 +422,16 @@ app.get('/api/health', (request, response) => {
 });
 
 app.get('/api/session', (request, response) => {
-  const value = readSessionCookie(request);
-  const key = value ? hash(value) : '';
-  const expiresAt = sessions.get(key);
-  const localAddress = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress);
-  const localHost = ['127.0.0.1', 'localhost', '[::1]'].includes(request.hostname);
-  const sameOrigin = !request.headers.origin || request.headers.origin === `${request.protocol}://${request.headers.host}`;
-  const sameSite = !request.headers['sec-fetch-site'] || ['same-origin', 'same-site', 'none'].includes(request.headers['sec-fetch-site']);
-  response.setHeader('Cache-Control', 'no-store');
-  response.json({
-    authenticated: Boolean(expiresAt && expiresAt > Date.now()),
-    ...(localAddress && localHost && sameOrigin && sameSite ? { loginPassword: process.env.ADMIN_PASSWORD } : {})
-  });
+  response.json(localAuth.session(request, response));
 });
 
-app.post('/api/login', (request, response) => {
-  const address = request.socket.remoteAddress || 'local';
-  const attempts = loginAttempts.get(address) || { count: 0, expiresAt: Date.now() + 15 * 60 * 1000 };
-  if (attempts.expiresAt < Date.now()) {
-    attempts.count = 0;
-    attempts.expiresAt = Date.now() + 15 * 60 * 1000;
-  }
-  if (attempts.count >= 10) return response.status(429).json({ error: '登录尝试过多，请 15 分钟后再试' });
-  attempts.count += 1;
-  loginAttempts.set(address, attempts);
-  if (typeof request.body?.password !== 'string' || request.body.password.length > 500 || !passwordMatches(request.body.password)) {
-    return response.status(401).json({ error: '管理密码不正确' });
-  }
-  loginAttempts.delete(address);
-  const sessionId = randomBytes(32).toString('base64url');
-  sessions.set(hash(sessionId), Date.now() + sessionLifetimeMs);
-  response.setHeader('Set-Cookie', `${sessionCookieName}=${sessionId}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${sessionLifetimeMs / 1000}`);
-  response.json({ authenticated: true });
-});
+app.post('/api/login', localAuth.login);
 
-app.post('/api/logout', requireSession, (request, response) => {
-  sessions.delete(hash(readSessionCookie(request)));
-  response.setHeader('Set-Cookie', `${sessionCookieName}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
+app.post('/api/logout', requireSession, (request, response, next) => {
   for (const account of vaultState.accounts) {
     if (account.siteType !== 'sub2api') accountAuth.delete(account.id);
   }
-  response.json({ authenticated: false });
+  return localAuth.logout(request, response, next);
 });
 
 app.get('/api/accounts', requireSession, (request, response) => {

@@ -53,7 +53,7 @@ async function startApi(t, upstream, now = Date.parse('2026-12-20T12:00:00+08:00
     assert.equal(response.status, status, body);
     return JSON.parse(body);
   }
-  await request('/login', 'POST', { password });
+  await request('/login', 'POST', { username: 'admin', password });
   return { request, store: createVaultStore(directory, secret) };
 }
 

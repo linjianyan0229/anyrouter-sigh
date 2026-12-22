@@ -304,7 +304,9 @@ onUnmounted(() => { disposed = true; requestNumber += 1; clearInterval(timer); }
 }
 .release-side-stack { display: grid; gap: 18px; }
 .release-notes-card, .release-card { border: 1px solid var(--line) !important; border-radius: 18px !important; background: var(--surface); }
+.release-notes-card { align-self: stretch; }
 .release-notes-card :deep(.el-card__body), .release-card :deep(.el-card__body) { padding: 22px 24px; }
+.release-notes-card :deep(.el-card__body) { display: flex; flex-direction: column; min-height: 100%; }
 .release-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .release-card-title { display: flex; align-items: center; gap: 11px; }
 .release-icon-box { display: grid; width: 36px; height: 36px; place-items: center; border-radius: 10px; color: var(--accent); background: var(--accent-soft); font-size: 18px; }
@@ -314,6 +316,7 @@ onUnmounted(() => { disposed = true; requestNumber += 1; clearInterval(timer); }
 .release-ext-link:hover { background: #e1e8ff; }
 
 .release-notes-body {
+  flex: 1;
   max-height: 520px;
   overflow-y: auto;
   margin: 18px 0 0;

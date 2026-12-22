@@ -196,6 +196,7 @@ h1, h2, h3, p { overflow-wrap: anywhere; }
 }
 .local-login-password-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .local-login-password-top > span { color: var(--accent); font-size: 12px; font-weight: 600; }
+.local-login-password-top .el-button { min-height: 36px; }
 .local-login-password code { display: block; margin-top: 8px; color: var(--ink); overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; line-height: 1.5; }
 .auth-card .el-form-item { margin-bottom: 20px; }
 .wide-button { width: 100%; min-height: 44px; font-size: 14px; font-weight: 600; }
@@ -681,7 +682,7 @@ h1, h2, h3, p { overflow-wrap: anywhere; }
   border-radius: 16px;
   background: var(--surface);
 }
-.portfolio-kpi span { display: block; color: var(--muted); font-size: 12px; }
+.portfolio-kpi span { display: block; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .portfolio-kpi strong {
   display: block;
   margin-top: 8px;
@@ -761,7 +762,7 @@ h1, h2, h3, p { overflow-wrap: anywhere; }
 .account-balance-empty > strong { color: var(--subtle); }
 .account-mini-stats { display: grid; gap: 8px; padding-left: 16px; border-left: 1px solid var(--line); }
 .account-mini-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; }
-.account-mini-row span { color: var(--muted); font-size: 11px; }
+.account-mini-row span { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .account-mini-row strong { color: var(--ink-soft); font-weight: 600; font-variant-numeric: tabular-nums; }
 
 .account-meta-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; color: var(--subtle); font-size: 11px; }
@@ -858,6 +859,7 @@ h1, h2, h3, p { overflow-wrap: anywhere; }
   flex-wrap: wrap;
   gap: 12px 16px;
   min-height: 64px;
+  padding-bottom: 8px;
   color: var(--muted);
   font-size: 12px;
 }
@@ -876,6 +878,19 @@ h1, h2, h3, p { overflow-wrap: anywhere; }
 .reward-amount { color: var(--emerald); font-weight: 600; font-variant-numeric: tabular-nums; }
 .pagination-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 16px 0 4px; color: var(--muted); font-size: 12px; }
 .table-error { margin: 14px 0; color: var(--amber); font-size: 12px; }
+.mobile-record-list { display: grid; gap: 10px; padding: 0 0 12px; }
+.mobile-record-card { display: grid; gap: 12px; min-width: 0; padding: 13px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface-soft); }
+.mobile-record-head, .mobile-record-main, .mobile-record-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.mobile-record-head { color: var(--muted); font-size: 11px; }
+.mobile-record-head time { font-variant-numeric: tabular-nums; }
+.mobile-record-account { min-width: 0; color: var(--ink-soft); font-weight: 600; overflow-wrap: anywhere; }
+.mobile-record-main { color: var(--ink-soft); font-size: 12px; }
+.mobile-record-main > strong { color: var(--accent); font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mobile-record-meta { flex-wrap: wrap; color: var(--muted); font-size: 10px; }
+.mobile-record-meta > span { display: inline-flex; gap: 4px; }
+.mobile-record-meta strong { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.mobile-date-range { display: none; }
+.el-picker__popper, .el-popper.is-light { z-index: 3000 !important; background: #ffffff !important; box-shadow: 0 12px 32px rgba(18, 21, 31, .18) !important; }
 
 /* =========================================================
    PAGE 5: CHECK-INS — SPLIT OPERATIONS DESK
@@ -1107,19 +1122,29 @@ h1, h2, h3, p { overflow-wrap: anywhere; }
   .bento-top, .bento-bottom, .checkin-hero-bar, .skeleton-bento { grid-template-columns: minmax(0, 1fr); }
   .portfolio-kpi-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+@media (max-width: 1240px) {
+  .command-header-inner { grid-template-columns: auto minmax(0, 1fr); justify-content: space-between; padding: 0 18px; }
+  .top-nav { display: none; }
+  .mobile-dock { display: grid; }
+  .workspace-main { padding: 22px 18px 96px; }
+}
 @media (max-width: 980px) {
   .auth-split { grid-template-columns: 1fr; }
   .auth-showcase { padding: 32px 24px; }
   .auth-hero { padding: 20px 0; }
   .auth-pillars { display: none; }
-  .command-header-inner { grid-template-columns: auto auto; justify-content: space-between; padding: 0 18px; }
-  .top-nav { display: none; }
-  .mobile-dock { display: grid; }
-  .workspace-main { padding: 22px 18px 96px; }
 }
 @media (max-width: 640px) {
+  .command-header-inner { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, 36px); gap: 8px; padding: 8px 14px 10px; }
+  .header-brand { grid-column: 1; grid-row: 1; gap: 8px; }
   .header-brand span { display: none; }
-  .account-switcher { width: 120px; }
+  .header-controls { display: contents; }
+  .header-controls > .scope-pill { grid-column: 1 / -1; grid-row: 2; width: 100%; min-width: 0; }
+  .header-controls > .header-icon-btn:not(.is-danger) { grid-column: 2; grid-row: 1; }
+  .header-controls > .header-refresh-btn { grid-column: 3; grid-row: 1; justify-self: center; }
+  .header-controls > .header-icon-btn.is-danger { grid-column: 4; grid-row: 1; }
+  .command-header-inner:not(:has(.scope-pill)) .header-controls > .header-icon-btn.is-danger { grid-column: 2; }
+  .account-switcher { flex: 1; width: auto; min-width: 0; }
   .header-refresh-btn span { display: none; }
   .header-refresh-btn { padding: 0 10px; }
   .page-banner-copy h1 { font-size: 22px; }
@@ -1131,10 +1156,45 @@ h1, h2, h3, p { overflow-wrap: anywhere; }
   .checkin-card-middle { flex-direction: column; align-items: stretch; }
   .checkin-current-note { text-align: left; }
   .requests-date-controls { width: 100%; }
-  .requests-date-controls .el-date-editor { width: 100%; }
+  .requests-date-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .requests-date-controls > .el-date-editor { width: 100%; }
+  .mobile-date-range { display: grid; grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 6px; width: 100%; }
+  .mobile-date-range .el-date-editor { width: 100%; min-width: 0; }
+  .mobile-date-range > span { color: var(--muted); font-size: 11px; }
+  .requests-date-controls > .el-button { grid-column: 1 / -1; width: 100%; }
   .table-card { padding: 0 14px 12px; }
-  .auth-card { padding: 28px 22px; }
-  .el-dialog { padding: 20px; }
+  .table-topline { margin-bottom: 8px; padding-bottom: 12px; }
+  .pagination-row { flex-direction: column; align-items: center; }
+  .pagination-row .el-pagination { max-width: 100%; flex-wrap: wrap; justify-content: center; }
+  .pagination-row .el-pagination button { min-width: 36px; min-height: 36px; }
+  .auth-split { min-height: 100dvh; }
+  .auth-showcase { padding: 18px 20px; }
+  .auth-brand-text strong { font-size: 16px; }
+  .auth-brand-text span { font-size: 8px; letter-spacing: 1.8px; }
+  .auth-hero { padding: 12px 0 0; }
+  .auth-kicker { padding: 5px 9px; font-size: 10px; }
+  .auth-hero h1 { margin: 12px 0 0; font-size: 23px; }
+  .auth-hero > p, .auth-footnote { display: none; }
+  .auth-stage { padding: 16px; align-items: start; }
+  .auth-card { padding: 22px 20px; border-radius: 18px; }
+  .auth-card-sub { margin-bottom: 16px; }
+  .local-login-password { margin-bottom: 14px; padding: 10px 12px; }
+  .auth-card .el-form-item { margin-bottom: 14px; }
+  .auth-card-note { margin-top: 14px; }
+  .el-dialog { display: flex; flex-direction: column; max-height: calc(100dvh - 32px); padding: 20px; }
+  .el-dialog__header, .el-dialog__footer { flex: 0 0 auto; }
+  .el-dialog__body { min-height: 0; overflow-y: auto; max-height: calc(100dvh - 190px); }
+  .account-card-foot .el-button, .preset-pill, .checkin-history .el-date-editor { min-height: 38px; }
+  .portfolio-kpi { padding: 14px; }
+  .portfolio-kpi strong { font-size: 18px; overflow-wrap: normal; white-space: nowrap; }
+  .account-balance-col > strong { font-size: clamp(20px, 6vw, 25px); white-space: nowrap; overflow-wrap: normal; }
+  .account-split-body { padding: 14px; }
+  .checkin-history .table-topline { align-items: flex-start; }
+  .checkin-history .table-topline > .el-date-editor { width: 136px; min-height: 38px; }
+  .mobile-dock { inset-inline: 10px; }
+}
+@media (min-width: 721px) and (max-width: 1160px) {
+  .bento-side-stack { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }

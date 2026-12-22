@@ -51,24 +51,31 @@
         <section class="auth-card">
           <p class="auth-card-eyebrow">Admin Sign In</p>
           <h2>登录管理台</h2>
-          <p class="auth-card-sub">输入本机管理密码以进入工作区。</p>
+          <p class="auth-card-sub">输入管理账号和密码以进入工作区。</p>
 
-          <div v-if="localLoginPassword" class="local-login-password">
+          <div v-if="localLoginUsername" class="local-login-password">
             <div class="local-login-password-top">
-              <span>检测到本机初始登录密码</span>
-              <el-button text type="primary" size="small" @click="loginPassword = localLoginPassword">一键填入</el-button>
+              <span>检测到本机管理账号</span>
+              <el-button text type="primary" size="small" @click="loginUsername = localLoginUsername">填入账号</el-button>
             </div>
-            <code>{{ localLoginPassword }}</code>
+            <code>{{ localLoginUsername }}</code>
           </div>
 
           <el-form label-position="top" @submit.prevent="login">
+            <el-form-item label="管理账号">
+              <el-input
+                v-model="loginUsername"
+                autocomplete="username"
+                placeholder="输入管理账号（默认 admin）"
+              />
+            </el-form-item>
             <el-form-item label="管理密码">
               <el-input
                 v-model="loginPassword"
                 type="password"
                 show-password
                 autocomplete="current-password"
-                placeholder="输入首次启动时生成的管理密码"
+                placeholder="输入管理密码"
                 @keyup.enter="login"
               />
             </el-form-item>
@@ -521,7 +528,29 @@
                   </button>
                 </div>
                 <div class="requests-date-controls">
+                  <div v-if="isMobile" class="mobile-date-range">
+                    <el-date-picker
+                      v-model="dateRange[0]"
+                      type="date"
+                      value-format="YYYY-MM-DD"
+                      :clearable="false"
+                      start-placeholder="开始日期"
+                      aria-label="开始日期"
+                      @change="normalizeDateRange('start')"
+                    />
+                    <span aria-hidden="true">至</span>
+                    <el-date-picker
+                      v-model="dateRange[1]"
+                      type="date"
+                      value-format="YYYY-MM-DD"
+                      :clearable="false"
+                      end-placeholder="结束日期"
+                      aria-label="结束日期"
+                      @change="normalizeDateRange('end')"
+                    />
+                  </div>
                   <el-date-picker
+                    v-else
                     v-model="dateRange"
                     type="daterange"
                     value-format="YYYY-MM-DD"
@@ -539,6 +568,7 @@
                 :loading="loadingUsage && !usageStatistics"
                 :error="usageError"
                 :selected-date="selectedUsageDate"
+                :is-mobile="isMobile"
                 @update:selected-date="changeUsageDate"
                 @view-day="viewUsageDay"
                 @select-account="switchAccount"
@@ -549,7 +579,24 @@
                   <h2>请求明细</h2>
                   <span>{{ logIssues.length ? '已读取账号共' : '共' }} <strong>{{ logTotal.toLocaleString() }}</strong> 条记录</span>
                 </div>
-                <el-table :data="logs" v-loading="loadingLogs" stripe class="logs-table" empty-text="选择时间范围后查询请求记录">
+                <div v-if="isMobile" v-loading="loadingLogs" class="mobile-record-list logs-mobile-list">
+                  <article v-for="(row, index) in logs" :key="row.id || row.createdAt || index" class="mobile-record-card">
+                    <div class="mobile-record-head">
+                      <span v-if="!activeAccountId" class="mobile-record-account">{{ row.accountName || '—' }}</span>
+                      <time>{{ formatTime(row.createdAt) }}</time>
+                    </div>
+                    <div class="mobile-record-main">
+                      <span class="model-code">{{ row.model || '—' }}</span>
+                      <strong>{{ currency(row.quota) }}</strong>
+                    </div>
+                    <div class="mobile-record-meta">
+                      <span>输入 Token <strong>{{ number(row.promptTokens) }}</strong></span>
+                      <span>输出 Token <strong>{{ number(row.completionTokens) }}</strong></span>
+                    </div>
+                  </article>
+                  <el-empty v-if="!logs.length && !loadingLogs" description="选择时间范围后查询请求记录" :image-size="64" />
+                </div>
+                <el-table v-else :data="logs" v-loading="loadingLogs" stripe class="logs-table" empty-text="选择时间范围后查询请求记录">
                   <el-table-column v-if="!activeAccountId" prop="accountName" label="账号" min-width="130" show-overflow-tooltip />
                   <el-table-column prop="createdAt" label="时间" min-width="170"><template #default="scope">{{ formatTime(scope.row.createdAt) }}</template></el-table-column>
                   <el-table-column prop="model" label="模型" min-width="200" show-overflow-tooltip>
@@ -569,7 +616,7 @@
                 </el-table>
                 <div class="pagination-row">
                   <span>每页 {{ logPageSize }} 条</span>
-                  <el-pagination v-model:current-page="logPage" :page-size="logPageSize" :total="logTotal" layout="prev, pager, next" @current-change="loadLogs" />
+                  <el-pagination v-model:current-page="logPage" :page-size="logPageSize" :total="logTotal" :pager-count="isMobile ? 5 : 7" :small="isMobile" layout="prev, pager, next" @current-change="loadLogs" />
                 </div>
               </el-card>
             </template>
@@ -632,7 +679,26 @@
                   </div>
                   <el-date-picker v-model="checkinMonth" type="month" value-format="YYYY-MM" placeholder="选择月份" :clearable="false" @change="changeCheckinMonth" />
                 </div>
-                <el-table :data="pagedCheckinRecords" v-loading="loadingSummary && !summary?.checkin?.available" stripe empty-text="当前月份暂无签到记录">
+                <div v-if="isMobile" v-loading="loadingSummary && !summary?.checkin?.available" class="mobile-record-list checkin-mobile-list">
+                  <article v-for="(record, index) in pagedCheckinRecords" :key="(record.accountId || activeAccountId) + record.date + index" class="mobile-record-card">
+                    <div class="mobile-record-head">
+                      <span v-if="!activeAccountId" class="mobile-record-account">{{ record.accountName || '—' }}</span>
+                      <time>{{ record.date }}</time>
+                    </div>
+                    <div class="mobile-record-main">
+                      <span>签到奖励</span>
+                      <strong class="reward-amount">+{{ currency(record.reward) }}</strong>
+                    </div>
+                    <div class="mobile-record-meta">
+                      <span>签到前后额度</span>
+                      <strong v-if="record.balanceBefore != null && record.balanceAfter != null">{{ currency(record.balanceBefore) }} → {{ currency(record.balanceAfter) }}</strong>
+                      <strong v-else class="muted-cell">未记录</strong>
+                      <el-tag type="success" size="small" effect="light" round>已记录</el-tag>
+                    </div>
+                  </article>
+                  <el-empty v-if="!pagedCheckinRecords.length && !loadingSummary" description="当前月份暂无签到记录" :image-size="64" />
+                </div>
+                <el-table v-else :data="pagedCheckinRecords" v-loading="loadingSummary && !summary?.checkin?.available" stripe empty-text="当前月份暂无签到记录">
                   <el-table-column v-if="!activeAccountId" prop="accountName" label="账号" min-width="140" show-overflow-tooltip />
                   <el-table-column prop="date" label="签到日期" min-width="150" />
                   <el-table-column prop="reward" label="奖励额度" min-width="130" align="right">
@@ -650,7 +716,7 @@
                 </el-table>
                 <div v-if="checkinRecords.length > checkinPageSize" class="pagination-row">
                   <span>第 {{ checkinPage }} / {{ Math.ceil(checkinRecords.length / checkinPageSize) }} 页 · 每页 {{ checkinPageSize }} 条</span>
-                  <el-pagination v-model:current-page="checkinPage" :page-size="checkinPageSize" :total="checkinRecords.length" layout="prev, pager, next" />
+                  <el-pagination v-model:current-page="checkinPage" :page-size="checkinPageSize" :total="checkinRecords.length" :pager-count="isMobile ? 5 : 7" :small="isMobile" layout="prev, pager, next" />
                 </div>
                 <p v-if="summary?.checkin && !summary.checkin.available" class="table-error">{{ summary.checkin.error }}</p>
               </el-card>
@@ -770,10 +836,12 @@ const rangePresets = [
 ];
 
 const authenticated = ref(false);
+const loginUsername = ref('');
 const loginPassword = ref('');
-const localLoginPassword = ref('');
+const localLoginUsername = ref('');
 const loginError = ref('');
 const loginBusy = ref(false);
+const isMobile = ref(false);
 const activeView = ref('overview');
 const settingsVisible = ref(false);
 const savingSettings = ref(false);
@@ -811,6 +879,7 @@ let logRequest = 0;
 let logWindow;
 let usageRequest = 0;
 let settingsRequest = 0;
+let mobileMediaQuery;
 
 const currentAccount = computed(() => accounts.value.find(account => account.id === activeAccountId.value) || null);
 const checkinSettingsAccount = computed(() => accounts.value.find(account => account.id === checkinSettingsAccountId.value) || null);
@@ -935,6 +1004,22 @@ function defaultDateRange() {
   const end = new Date();
   return [localDateKey(new Date(end.getTime() - 29 * 86400000)), localDateKey(end)];
 }
+function updateMobileState(event) {
+  isMobile.value = event?.matches ?? mobileMediaQuery?.matches ?? false;
+}
+function normalizeDateRange(changedPart) {
+  const [start, end] = dateRange.value || [];
+  if (!start && !end) return;
+  if (!start && end) {
+    dateRange.value = [end, end];
+    return;
+  }
+  if (start && !end) {
+    dateRange.value = [start, start];
+    return;
+  }
+  if (start > end) dateRange.value = changedPart === 'start' ? [start, start] : [end, end];
+}
 function applyRangePreset(days) {
   dateRange.value = [localDateKey(new Date(Date.now() - (days - 1) * 86400000)), localDateKey(new Date())];
   void loadRequests();
@@ -961,10 +1046,15 @@ async function loadSettings() {
   if (activeAccountId.value && !accounts.value.some(account => account.id === activeAccountId.value)) activeAccountId.value = '';
 }
 async function login() {
+  const username = loginUsername.value.trim();
+  if (!username || !loginPassword.value) {
+    loginError.value = '请输入管理账号和密码';
+    return;
+  }
   loginBusy.value = true;
   loginError.value = '';
   try {
-    await api('/api/login', { method: 'POST', body: JSON.stringify({ password: loginPassword.value }) });
+    await api('/api/login', { method: 'POST', body: JSON.stringify({ username, password: loginPassword.value }) });
     authenticated.value = true;
     loginPassword.value = '';
     activeAccountId.value = '';
@@ -984,6 +1074,8 @@ function clearSession() {
   logWindow = null;
   settingsRequest += 1;
   authenticated.value = false;
+  loginPassword.value = '';
+  loginError.value = '';
   accounts.value = [];
   activeAccountId.value = '';
   pageError.value = '';
@@ -1301,13 +1393,20 @@ function formatTime(value) {
   return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—';
 }
 onMounted(async () => {
+  mobileMediaQuery = window.matchMedia('(max-width: 640px)');
+  updateMobileState();
+  mobileMediaQuery.addEventListener?.('change', updateMobileState);
   checkinPollTimer = setInterval(pollCheckins, 15000);
   try {
     const state = await api('/api/session');
-    localLoginPassword.value = state.loginPassword || '';
+    localLoginUsername.value = state.loginUsername || '';
+    if (!loginUsername.value && state.loginUsername) loginUsername.value = state.loginUsername;
     authenticated.value = state.authenticated;
     if (authenticated.value) await loadSummary();
   } catch (error) { pageError.value = error.message; }
 });
-onUnmounted(() => clearInterval(checkinPollTimer));
+onUnmounted(() => {
+  clearInterval(checkinPollTimer);
+  mobileMediaQuery?.removeEventListener?.('change', updateMobileState);
+});
 </script>
